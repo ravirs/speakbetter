@@ -1,0 +1,1377 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8"/>
+  <meta name="viewport" content="width=device-width,initial-scale=1"/>
+  <title>SpeakBetter — iOS Prototype</title>
+  <link rel="preconnect" href="https://rsms.me/"/>
+  <link rel="stylesheet" href="https://rsms.me/inter/inter.css"/>
+  <script src="https://unpkg.com/react@18.3.1/umd/react.development.js" integrity="sha384-hD6/rw4ppMLGNu3tX5cjIb+uRZ7UkRJ6BPkLpg4hAu/6onKUg4lLsHAs9EBPT82L" crossorigin="anonymous"></script>
+  <script src="https://unpkg.com/react-dom@18.3.1/umd/react-dom.development.js" integrity="sha384-u6aeetuaXnQ38mYT8rp6sbXaQe3NL9t+IBXmnYxwkUI2Hw4bsp2Wvmx4yRQF1uAm" crossorigin="anonymous"></script>
+  <script src="https://unpkg.com/@babel/standalone@7.29.0/babel.min.js" integrity="sha384-m08KidiNqLdpJqLq95G/LEi8Qvjl/xUYll3QILypMoQ65QorJ9Lvtp2RXYGBFj1y" crossorigin="anonymous"></script>
+  <style>
+    :root { font-family: 'Inter', -apple-system, system-ui, sans-serif; }
+    html, body {
+      margin: 0; padding: 0; min-height: 100vh;
+      background: oklch(0.96 0.005 90);
+      color: oklch(0.22 0.02 270);
+      -webkit-font-smoothing: antialiased;
+    }
+    * { box-sizing: border-box; }
+    input, textarea, select, button { font-family: inherit; }
+    .phone-scroll::-webkit-scrollbar { width: 0; height: 0; }
+    @keyframes spin { to { transform: rotate(360deg); } }
+    @keyframes pulse { 0%,100% { opacity:1; } 50% { opacity:0.5; } }
+  </style>
+</head>
+<body>
+<div id="root"></div>
+<script type="text/babel">
+
+// ─────────────────────────────────────────────────────────────
+// API base — points at the FastAPI backend
+// ─────────────────────────────────────────────────────────────
+const API = 'http://localhost:8000/api';
+
+async function apiFetch(path, opts = {}) {
+  try {
+    const res = await fetch(API + path, {
+      headers: { 'Content-Type': 'application/json', ...opts.headers },
+      ...opts,
+    });
+    if (!res.ok) return null;
+    return await res.json();
+  } catch { return null; }
+}
+
+// ─────────────────────────────────────────────────────────────
+// Design tokens (ui.jsx)
+// ─────────────────────────────────────────────────────────────
+const T = {
+  bg:        'oklch(0.985 0.004 85)',
+  card:      'rgba(255,255,255,0.78)',
+  cardBd:    'rgba(15,15,20,0.06)',
+  ink:       'oklch(0.22 0.02 270)',
+  ink2:      'oklch(0.45 0.02 270)',
+  ink3:      'oklch(0.62 0.015 270)',
+  hair:      'rgba(60,60,67,0.10)',
+  accent:    'oklch(0.52 0.17 275)',
+  accentSoft:'oklch(0.52 0.17 275 / 0.10)',
+  green:     'oklch(0.62 0.14 150)',
+  orange:    'oklch(0.72 0.16 55)',
+  red:       'oklch(0.60 0.20 25)',
+  blue:      'oklch(0.58 0.14 245)',
+  font:      '-apple-system, "SF Pro Text", system-ui, sans-serif',
+};
+
+function Card({ children, style, pad = 14 }) {
+  return (
+    <div style={{
+      background: T.card, backdropFilter: 'blur(20px) saturate(170%)',
+      WebkitBackdropFilter: 'blur(20px) saturate(170%)',
+      borderRadius: 16, padding: pad,
+      boxShadow: `inset 0 0 0 0.5px ${T.cardBd}, 0 1px 2px rgba(15,15,20,0.03)`,
+      ...style,
+    }}>{children}</div>
+  );
+}
+
+function SectionTitle({ children, style }) {
+  return (
+    <div style={{ fontSize: 17, fontWeight: 600, color: T.ink, letterSpacing: -0.3, margin: '4px 4px 8px', ...style }}>
+      {children}
+    </div>
+  );
+}
+
+function ScoreGauge({ value, maxValue = 100, label, color = T.accent, size = 88 }) {
+  const progress = Math.min(value / maxValue, 1);
+  const r = size / 2 - 6; const circ = 2 * Math.PI * r;
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 6 }}>
+      <div style={{ position: 'relative', width: size, height: size }}>
+        <svg width={size} height={size} style={{ transform: 'rotate(-90deg)' }}>
+          <circle cx={size/2} cy={size/2} r={r} fill="none" stroke={color} strokeOpacity={0.15} strokeWidth={8}/>
+          <circle cx={size/2} cy={size/2} r={r} fill="none" stroke={color} strokeWidth={8} strokeLinecap="round"
+                  strokeDasharray={`${circ * progress} ${circ}`}
+                  style={{ transition: 'stroke-dasharray 0.8s cubic-bezier(.2,.7,.3,1)' }}/>
+        </svg>
+        <div style={{ position: 'absolute', inset: 0, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center' }}>
+          <div style={{ fontSize: 22, fontWeight: 700, color: T.ink, letterSpacing: -0.5 }}>{Math.round(value)}</div>
+          {maxValue === 100 && <div style={{ fontSize: 10, color: T.ink3, marginTop: -2 }}>/100</div>}
+        </div>
+      </div>
+      <div style={{ fontSize: 11, color: T.ink2, fontWeight: 500 }}>{label}</div>
+    </div>
+  );
+}
+
+function HBar({ label, value, max, color = T.red }) {
+  const pct = Math.min(value / Math.max(max, 1), 1);
+  return (
+    <div style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '5px 0' }}>
+      <div style={{ width: 70, fontSize: 13, color: T.ink, fontFamily: T.font }}>{label}</div>
+      <div style={{ flex: 1, height: 10, borderRadius: 5, background: 'rgba(60,60,67,0.08)', overflow: 'hidden' }}>
+        <div style={{ width: `${pct*100}%`, height: '100%', background: color, borderRadius: 5, transition: 'width 0.6s ease' }}/>
+      </div>
+      <div style={{ width: 28, textAlign: 'right', fontSize: 12, color: T.ink2, fontVariantNumeric: 'tabular-nums' }}>{value}</div>
+    </div>
+  );
+}
+
+function TrendLine({ values, color = T.blue, height = 74 }) {
+  if (!values || values.length < 2) return null;
+  const max = Math.max(...values), min = Math.min(...values);
+  const range = Math.max(1, max - min); const w = 260;
+  const pts = values.map((v, i) => [
+    (i / (values.length - 1)) * w,
+    height - 6 - ((v - min) / range) * (height - 16),
+  ]);
+  const d = pts.map((p, i) => `${i === 0 ? 'M' : 'L'}${p[0].toFixed(1)},${p[1].toFixed(1)}`).join(' ');
+  return (
+    <svg viewBox={`0 0 ${w} ${height}`} width="100%" height={height} preserveAspectRatio="none">
+      <path d={`${d} L${w},${height} L0,${height} Z`} fill={color} fillOpacity={0.10}/>
+      <path d={d} fill="none" stroke={color} strokeWidth={2} strokeLinecap="round" strokeLinejoin="round"/>
+      {pts.map((p, i) => <circle key={i} cx={p[0]} cy={p[1]} r={2.5} fill={color}/>)}
+    </svg>
+  );
+}
+
+function Chip({ children, color = T.accent, bg }) {
+  return (
+    <span style={{
+      display: 'inline-flex', alignItems: 'center', gap: 4, padding: '4px 10px', borderRadius: 999,
+      fontSize: 12, fontWeight: 600, letterSpacing: -0.1, color, background: bg || `${color}1a`, whiteSpace: 'nowrap',
+    }}>{children}</span>
+  );
+}
+
+function Btn({ onClick, children, variant = 'primary', disabled, style, icon }) {
+  const styles = {
+    primary:   { bg: T.accent, fg: '#fff' },
+    secondary: { bg: 'rgba(60,60,67,0.08)', fg: T.ink },
+    danger:    { bg: T.red, fg: '#fff' },
+    ghost:     { bg: 'transparent', fg: T.accent },
+  }[variant];
+  return (
+    <button onClick={onClick} disabled={disabled}
+      style={{
+        display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 6,
+        padding: '10px 14px', borderRadius: 12, background: styles.bg, color: styles.fg, border: 'none',
+        fontSize: 15, fontWeight: 600, letterSpacing: -0.2, fontFamily: T.font,
+        cursor: disabled ? 'default' : 'pointer', opacity: disabled ? 0.4 : 1, transition: 'transform 0.1s',
+        ...style,
+      }}
+      onMouseDown={e => !disabled && (e.currentTarget.style.transform = 'scale(0.98)')}
+      onMouseUp={e => (e.currentTarget.style.transform = '')}
+      onMouseLeave={e => (e.currentTarget.style.transform = '')}
+    >{icon}{children}</button>
+  );
+}
+
+function Spinner() {
+  return <div style={{ width: 12, height: 12, border: `2px solid ${T.accent}`, borderTopColor: 'transparent', borderRadius: '50%', animation: 'spin 0.8s linear infinite' }}/>;
+}
+
+const Icon = {
+  mic:     (c=T.ink) => <svg width="18" height="18" viewBox="0 0 24 24" fill="none"><rect x="9" y="3" width="6" height="12" rx="3" fill={c}/><path d="M5 11a7 7 0 0014 0M12 18v3" stroke={c} strokeWidth="2" strokeLinecap="round"/></svg>,
+  dice:    (c='#fff') => <svg width="16" height="16" viewBox="0 0 24 24" fill="none"><rect x="3" y="3" width="18" height="18" rx="4" stroke={c} strokeWidth="2"/><circle cx="8" cy="8" r="1.5" fill={c}/><circle cx="16" cy="16" r="1.5" fill={c}/><circle cx="16" cy="8" r="1.5" fill={c}/><circle cx="8" cy="16" r="1.5" fill={c}/></svg>,
+  check:   (c=T.green) => <svg width="18" height="18" viewBox="0 0 24 24" fill="none"><circle cx="12" cy="12" r="10" fill={c}/><path d="M7 12l3.5 3.5L17 9" stroke="#fff" strokeWidth="2.3" strokeLinecap="round" strokeLinejoin="round"/></svg>,
+  circle:  (c=T.ink3) => <svg width="18" height="18" viewBox="0 0 24 24" fill="none"><circle cx="12" cy="12" r="10" stroke={c} strokeWidth="1.6"/></svg>,
+  brain:   (c=T.ink) => <svg width="18" height="18" viewBox="0 0 24 24" fill="none"><path d="M9 4a3 3 0 00-3 3v1a3 3 0 00-2 3v2a3 3 0 002 3v1a3 3 0 003 3h1V4H9zm6 0h-1v16h1a3 3 0 003-3v-1a3 3 0 002-3v-2a3 3 0 00-2-3V7a3 3 0 00-3-3z" fill={c}/></svg>,
+  map:     (c=T.ink) => <svg width="18" height="18" viewBox="0 0 24 24" fill="none"><path d="M9 3L3 5v16l6-2 6 2 6-2V3l-6 2-6-2z" stroke={c} strokeWidth="1.8" strokeLinejoin="round"/><path d="M9 3v16M15 5v16" stroke={c} strokeWidth="1.8"/></svg>,
+  chart:   (c=T.ink) => <svg width="18" height="18" viewBox="0 0 24 24" fill="none"><path d="M3 17l5-5 4 4 8-9" stroke={c} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"/></svg>,
+  people:  (c=T.ink) => <svg width="18" height="18" viewBox="0 0 24 24" fill="none"><circle cx="7" cy="9" r="3" fill={c}/><circle cx="17" cy="9" r="3" fill={c}/><path d="M2 20c0-3 2.5-5 5-5s5 2 5 5M12 20c0-3 2.5-5 5-5s5 2 5 5" stroke={c} strokeWidth="1.8"/></svg>,
+  doc:     (c=T.ink) => <svg width="18" height="18" viewBox="0 0 24 24" fill="none"><path d="M6 3h8l4 4v14a1 1 0 01-1 1H6a1 1 0 01-1-1V4a1 1 0 011-1z" stroke={c} strokeWidth="1.8"/><path d="M8 10h8M8 14h8M8 18h5" stroke={c} strokeWidth="1.6" strokeLinecap="round"/></svg>,
+  refresh: (c=T.ink2) => <svg width="14" height="14" viewBox="0 0 24 24" fill="none"><path d="M4 4v5h5M20 20v-5h-5M4 9a8 8 0 0114-3M20 15a8 8 0 01-14 3" stroke={c} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"/></svg>,
+  trophy:  (c=T.blue) => <svg width="18" height="18" viewBox="0 0 24 24" fill={c}><path d="M7 3h10v4a5 5 0 01-10 0V3zm-3 2h3v2a3 3 0 01-3-3v1zm13 0h3v1a3 3 0 01-3 3V5zM9 15h6l1 5H8l1-5z"/></svg>,
+  sparkle: (c=T.orange) => <svg width="16" height="16" viewBox="0 0 24 24" fill={c}><path d="M12 2l2 6 6 2-6 2-2 6-2-6-6-2 6-2z"/></svg>,
+  medal:   (c=T.green) => <svg width="18" height="18" viewBox="0 0 24 24" fill={c}><circle cx="12" cy="15" r="6"/><path d="M8 2h8l-3 8h-2z" fillOpacity="0.6"/></svg>,
+  clock:   (c=T.ink) => <svg width="16" height="16" viewBox="0 0 24 24" fill="none"><circle cx="12" cy="12" r="9" stroke={c} strokeWidth="1.8"/><path d="M12 7v5l3 2" stroke={c} strokeWidth="1.8" strokeLinecap="round"/></svg>,
+  timer:   (c=T.ink) => <svg width="18" height="18" viewBox="0 0 24 24" fill="none"><rect x="9" y="2" width="6" height="2" fill={c}/><circle cx="12" cy="14" r="8" stroke={c} strokeWidth="1.8"/><path d="M12 9v5l3 2" stroke={c} strokeWidth="1.8" strokeLinecap="round"/></svg>,
+  person:  (c=T.ink) => <svg width="18" height="18" viewBox="0 0 24 24" fill="none"><circle cx="12" cy="8" r="4" fill={c}/><path d="M4 20c0-4 4-6 8-6s8 2 8 6" stroke={c} strokeWidth="1.8"/></svg>,
+  chevron: (c=T.ink3) => <svg width="8" height="14" viewBox="0 0 8 14"><path d="M1 1l6 6-6 6" stroke={c} strokeWidth="2" fill="none" strokeLinecap="round" strokeLinejoin="round"/></svg>,
+  questionBubble: (c=T.ink) => <svg width="18" height="18" viewBox="0 0 24 24" fill="none"><path d="M4 4h16v12H9l-5 4V4z" stroke={c} strokeWidth="1.8" strokeLinejoin="round"/><path d="M9 8c0-1.5 1.3-2.5 3-2.5s3 1 3 2.5c0 2-3 2-3 4M12 14v.5" stroke={c} strokeWidth="1.8" strokeLinecap="round"/></svg>,
+  hand:    (c=T.ink) => <svg width="18" height="18" viewBox="0 0 24 24" fill={c}><path d="M12 3l2 9h-4l2-9zM8 15a4 4 0 108 0v-2h-8v2z"/></svg>,
+  trash:   (c=T.red) => <svg width="14" height="14" viewBox="0 0 24 24" fill="none"><path d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6" stroke={c} strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"/></svg>,
+};
+
+// ─────────────────────────────────────────────────────────────
+// iOS Frame (ios-frame.jsx)
+// ─────────────────────────────────────────────────────────────
+function IOSStatusBar({ dark = false, time = '9:41' }) {
+  const c = dark ? '#fff' : '#000';
+  return (
+    <div style={{ display: 'flex', gap: 154, alignItems: 'center', justifyContent: 'center', padding: '21px 24px 19px', position: 'relative', zIndex: 20, width: '100%' }}>
+      <div style={{ flex: 1, height: 22, display: 'flex', alignItems: 'center', justifyContent: 'center', paddingTop: 1.5 }}>
+        <span style={{ fontFamily: '-apple-system', fontWeight: 590, fontSize: 17, lineHeight: '22px', color: c }}>{time}</span>
+      </div>
+      <div style={{ flex: 1, height: 22, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 7, paddingTop: 1, paddingRight: 1 }}>
+        <svg width="19" height="12" viewBox="0 0 19 12">
+          <rect x="0" y="7.5" width="3.2" height="4.5" rx="0.7" fill={c}/><rect x="4.8" y="5" width="3.2" height="7" rx="0.7" fill={c}/>
+          <rect x="9.6" y="2.5" width="3.2" height="9.5" rx="0.7" fill={c}/><rect x="14.4" y="0" width="3.2" height="12" rx="0.7" fill={c}/>
+        </svg>
+        <svg width="17" height="12" viewBox="0 0 17 12">
+          <path d="M8.5 3.2C10.8 3.2 12.9 4.1 14.4 5.6L15.5 4.5C13.7 2.7 11.2 1.5 8.5 1.5C5.8 1.5 3.3 2.7 1.5 4.5L2.6 5.6C4.1 4.1 6.2 3.2 8.5 3.2Z" fill={c}/>
+          <path d="M8.5 6.8C9.9 6.8 11.1 7.3 12 8.2L13.1 7.1C11.8 5.9 10.2 5.1 8.5 5.1C6.8 5.1 5.2 5.9 3.9 7.1L5 8.2C5.9 7.3 7.1 6.8 8.5 6.8Z" fill={c}/>
+          <circle cx="8.5" cy="10.5" r="1.5" fill={c}/>
+        </svg>
+        <svg width="27" height="13" viewBox="0 0 27 13">
+          <rect x="0.5" y="0.5" width="23" height="12" rx="3.5" stroke={c} strokeOpacity="0.35" fill="none"/>
+          <rect x="2" y="2" width="20" height="9" rx="2" fill={c}/>
+          <path d="M25 4.5V8.5C25.8 8.2 26.5 7.2 26.5 6.5C26.5 5.8 25.8 4.8 25 4.5Z" fill={c} fillOpacity="0.4"/>
+        </svg>
+      </div>
+    </div>
+  );
+}
+
+function IOSNavBar({ title = 'Title', dark = false }) {
+  const muted = dark ? 'rgba(255,255,255,0.6)' : '#404040';
+  const text = dark ? '#fff' : '#000';
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 10, paddingTop: 62, paddingBottom: 10, position: 'relative', zIndex: 5 }}>
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '0 16px' }}>
+        <div style={{ height: 44, minWidth: 44, borderRadius: 9999, position: 'relative', overflow: 'hidden', display: 'flex', alignItems: 'center', justifyContent: 'center', boxShadow: '0 1px 3px rgba(0,0,0,0.07)' }}>
+          <div style={{ position: 'absolute', inset: 0, backdropFilter: 'blur(12px) saturate(180%)', background: 'rgba(255,255,255,0.5)' }}/>
+          <div style={{ position: 'relative', zIndex: 1, padding: '0 8px' }}>
+            <svg width="12" height="20" viewBox="0 0 12 20" fill="none" style={{ marginLeft: -1 }}>
+              <path d="M10 2L2 10l8 8" stroke={muted} strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"/>
+            </svg>
+          </div>
+        </div>
+      </div>
+      <div style={{ padding: '0 16px', fontFamily: '-apple-system, system-ui', fontSize: 34, fontWeight: 700, lineHeight: '41px', color: text, letterSpacing: 0.4 }}>
+        {title}
+      </div>
+    </div>
+  );
+}
+
+function IOSDevice({ children, width = 402, height = 874, dark = false, title }) {
+  return (
+    <div style={{ width, height, borderRadius: 48, overflow: 'hidden', position: 'relative', background: dark ? '#000' : '#F2F2F7', boxShadow: '0 40px 80px rgba(0,0,0,0.18), 0 0 0 1px rgba(0,0,0,0.12)', fontFamily: '-apple-system, system-ui, sans-serif', WebkitFontSmoothing: 'antialiased' }}>
+      <div style={{ position: 'absolute', top: 11, left: '50%', transform: 'translateX(-50%)', width: 126, height: 37, borderRadius: 24, background: '#000', zIndex: 50 }}/>
+      <div style={{ position: 'absolute', top: 0, left: 0, right: 0, zIndex: 10 }}><IOSStatusBar dark={dark}/></div>
+      <div style={{ height: '100%', display: 'flex', flexDirection: 'column' }}>
+        {title !== undefined && <IOSNavBar title={title} dark={dark}/>}
+        <div style={{ flex: 1, overflow: 'auto' }}>{children}</div>
+      </div>
+      <div style={{ position: 'absolute', bottom: 0, left: 0, right: 0, zIndex: 60, height: 34, display: 'flex', justifyContent: 'center', alignItems: 'flex-end', paddingBottom: 8, pointerEvents: 'none' }}>
+        <div style={{ width: 139, height: 5, borderRadius: 100, background: dark ? 'rgba(255,255,255,0.7)' : 'rgba(0,0,0,0.25)' }}/>
+      </div>
+    </div>
+  );
+}
+
+// ─────────────────────────────────────────────────────────────
+// Fallback seed data (used when backend is offline)
+// ─────────────────────────────────────────────────────────────
+const SEED_SESSIONS = [
+  { id: 7, date: '2026-04-17', duration_seconds: 412, audio_filename: 'rec_2026-04-17.wav', filler_count: 9,  wpm: 138, vocabulary_score: 0.74 },
+  { id: 6, date: '2026-04-10', duration_seconds: 378, audio_filename: 'rec_2026-04-10.wav', filler_count: 12, wpm: 131, vocabulary_score: 0.71 },
+  { id: 5, date: '2026-04-02', duration_seconds: 345, audio_filename: 'rec_2026-04-02.wav', filler_count: 14, wpm: 144, vocabulary_score: 0.69 },
+  { id: 4, date: '2026-03-27', duration_seconds: 402, audio_filename: 'rec_2026-03-27.wav', filler_count: 17, wpm: 126, vocabulary_score: 0.66 },
+  { id: 3, date: '2026-03-20', duration_seconds: 298, audio_filename: 'text_input',          filler_count: 19, wpm: 152, vocabulary_score: 0.63 },
+  { id: 2, date: '2026-03-12', duration_seconds: 421, audio_filename: 'rec_2026-03-12.wav', filler_count: 22, wpm: 119, vocabulary_score: 0.61 },
+  { id: 1, date: '2026-03-05', duration_seconds: 365, audio_filename: 'rec_2026-03-05.wav', filler_count: 26, wpm: 114, vocabulary_score: 0.58 },
+];
+const SEED_AGGREGATE_FILLERS = [
+  { filler_word: 'um', total: 38 }, { filler_word: 'like', total: 24 },
+  { filler_word: 'you know', total: 17 }, { filler_word: 'so', total: 14 },
+  { filler_word: 'actually', total: 9 }, { filler_word: 'basically', total: 7 },
+];
+const SEED_ANALYSIS = {
+  session_id: 7, total_words: 948, duration_seconds: 412, duration_minutes: 6.87,
+  filler_counts: { 'um': 4, 'like': 3, 'you know': 2 }, total_fillers: 9,
+  filler_rate: 1.31, wpm: 138, vocabulary_score: 0.74, overall_score: 78,
+  wpm_assessment: 'Conversational — in the sweet spot',
+  filler_assessment: 'Slightly above target (aim for <1/min)',
+  pauses: { estimated_natural_pauses: 24 },
+  highlighted_segments: [
+    { text: 'Today I want to talk about ', is_filler: false },
+    { text: 'um', is_filler: true },
+    { text: ' the power of deliberate practice. When we ', is_filler: false },
+    { text: 'like', is_filler: true },
+    { text: ' commit to a single skill, the curve bends. ', is_filler: false },
+    { text: 'You know', is_filler: true },
+    { text: ' how it feels when something clicks — that is the moment.', is_filler: false },
+  ],
+};
+const SEED_PATHWAYS = [
+  { name: 'Presentation Mastery',    description: 'For the accomplished presenter who wants to master the art of presenting.', total_projects: 14, completed_projects: 4, progress: 0.286 },
+  { name: 'Dynamic Leadership',      description: 'Develop your skills as a strategic communicator and leader.',              total_projects: 14, completed_projects: 2, progress: 0.143 },
+  { name: 'Engaging Humor',          description: 'Become a more effective speaker by using humor.',                         total_projects: 14, completed_projects: 0, progress: 0.0   },
+  { name: 'Persuasive Influence',    description: 'Build skills to create powerful connections and effect change.',           total_projects: 14, completed_projects: 1, progress: 0.071 },
+  { name: 'Visionary Communication', description: 'Develop your ability to create and communicate vision.',                  total_projects: 14, completed_projects: 0, progress: 0.0   },
+];
+const SEED_PROJECTS = [
+  { number: 1,  name: 'Ice Breaker',                   level: 1, objective: 'Deliver your first 4-6 minute speech.',          completed: true,  completed_date: '2026-03-05' },
+  { number: 2,  name: 'Evaluation & Feedback',         level: 1, objective: 'Learn to give and receive constructive feedback.', completed: true,  completed_date: '2026-03-14' },
+  { number: 3,  name: 'Researching & Presenting',      level: 2, objective: 'Build a presentation based on credible research.', completed: true,  completed_date: '2026-03-28' },
+  { number: 4,  name: 'Connect With Your Audience',    level: 2, objective: 'Identify audience interests; adapt delivery.',   completed: true,  completed_date: '2026-04-09' },
+  { number: 5,  name: 'Present a Prepared Speech',     level: 3, objective: 'Deliver a 5-7 minute prepared speech.',          completed: false, completed_date: null },
+  { number: 6,  name: 'Deliver Social Speeches',       level: 3, objective: 'Toast, eulogy, or award speech — 3-5 minutes.', completed: false, completed_date: null },
+  { number: 7,  name: 'Communicate on Video',          level: 3, objective: 'Record and critique a 5-7 minute video speech.', completed: false, completed_date: null },
+  { number: 8,  name: 'Prepare for a Challenging Topic', level: 4, objective: 'Research and present a complex subject.',     completed: false, completed_date: null },
+  { number: 9,  name: 'Manage a Difficult Audience',   level: 4, objective: 'Adapt when audience is skeptical or resistant.', completed: false, completed_date: null },
+  { number: 10, name: 'Lead in Your Volunteer Organization', level: 5, objective: 'Apply leadership in a volunteer context.', completed: false, completed_date: null },
+];
+const SEED_COACHING = {
+  summary: "Your pace lives in the conversational sweet spot and your vocabulary variety is trending up. The main drag is filler density around transitions — especially between your opening and first point.",
+  overall_score: 78,
+  focus_areas: ['Filler reduction', 'Intentional pausing', 'Stronger transitions'],
+  tips: [
+    "Mark every 'um' and 'like' in your transcript — read the sentence aloud substituting a 1-second silence.",
+    "Add a single-sentence bridge between your opening hook and Point 1. Rehearse it three times before recording.",
+    "Aim for under 1 filler per minute. You are at 1.3 — one conscious pass through your opening will get you under.",
+    "Vocabulary is up 13% from your first session. Keep replacing 'thing' and 'stuff' with concrete nouns.",
+  ],
+  method: 'Rule-based heuristics over AnalysisResult.',
+};
+const SEED_TOPICS = [
+  "If you could un-invent one technology, which would it be, and why?",
+  "Describe a moment this year when you surprised yourself.",
+  "What is one small habit that has shaped you more than you expected?",
+  "Your future self visits you for 60 seconds. What do they tell you?",
+  "What would your ideal Saturday look like five years from now?",
+  "Tell us about a piece of advice you used to hate and now love.",
+  "If your life were a chapter in a book, what would the title be?",
+  "What is the smallest risk that had the biggest payoff for you?",
+];
+const SEED_ROLES = [
+  { role: 'Toastmaster',       description: 'Hosts the meeting and guides the agenda.' },
+  { role: 'General Evaluator', description: 'Evaluates every aspect of the meeting.' },
+  { role: 'Timer',             description: 'Tracks time for all speeches and segments.' },
+  { role: 'Ah Counter',        description: 'Counts filler words for each speaker.' },
+  { role: 'Grammarian',        description: 'Notes standout language and grammar.' },
+  { role: 'Topicsmaster',      description: 'Leads the Table Topics impromptu portion.' },
+];
+
+// ─────────────────────────────────────────────────────────────
+// Backend status indicator
+// ─────────────────────────────────────────────────────────────
+function BackendBadge({ online }) {
+  return (
+    <div style={{ display: 'inline-flex', alignItems: 'center', gap: 5, padding: '3px 8px', borderRadius: 999, fontSize: 11, fontWeight: 600, background: online ? 'rgba(99,200,120,0.12)' : 'rgba(200,60,60,0.10)', color: online ? T.green : T.red }}>
+      <div style={{ width: 6, height: 6, borderRadius: 999, background: online ? T.green : T.red, animation: online ? 'pulse 2s infinite' : 'none' }}/>
+      {online ? 'Backend connected' : 'Using demo data'}
+    </div>
+  );
+}
+
+// ─────────────────────────────────────────────────────────────
+// Record & Analyze tab (wired to real API)
+// ─────────────────────────────────────────────────────────────
+function RecordTab() {
+  const [isRecording, setIsRecording] = React.useState(false);
+  const [elapsed, setElapsed] = React.useState(0);
+  const [isAnalyzing, setIsAnalyzing] = React.useState(false);
+  const [analysis, setAnalysis] = React.useState(null);
+  const [showText, setShowText] = React.useState(false);
+  const [text, setText] = React.useState('');
+  const [duration, setDuration] = React.useState(300);
+  const [error, setError] = React.useState('');
+  const tickRef = React.useRef(null);
+  const mediaRef = React.useRef(null);
+  const chunksRef = React.useRef([]);
+
+  React.useEffect(() => () => clearInterval(tickRef.current), []);
+
+  const fmt = s => `${Math.floor(s/60)}:${String(s%60).padStart(2,'0')}`;
+
+  const startRec = async () => {
+    setError(''); setAnalysis(null);
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      chunksRef.current = [];
+      const mr = new MediaRecorder(stream);
+      mr.ondataavailable = e => { if (e.data.size > 0) chunksRef.current.push(e.data); };
+      mr.start(100);
+      mediaRef.current = mr;
+      setIsRecording(true); setElapsed(0);
+      tickRef.current = setInterval(() => setElapsed(e => e + 1), 1000);
+    } catch {
+      setError('Microphone access denied. Use "Quick Analyze from Text" instead.');
+    }
+  };
+
+  const stopRec = async () => {
+    clearInterval(tickRef.current);
+    setIsRecording(false); setIsAnalyzing(true);
+    const mr = mediaRef.current;
+    if (!mr) { setIsAnalyzing(false); setAnalysis(SEED_ANALYSIS); return; }
+    mr.stop();
+    mr.stream.getTracks().forEach(t => t.stop());
+    await new Promise(r => (mr.onstop = r));
+
+    const blob = new Blob(chunksRef.current, { type: 'audio/webm' });
+    const fd = new FormData();
+    fd.append('audio', blob, 'recording.webm');
+
+    const res = await fetch(API + '/speech/analyze', { method: 'POST', body: fd }).catch(() => null);
+    if (res && res.ok) {
+      setAnalysis(await res.json());
+    } else {
+      setAnalysis(SEED_ANALYSIS);
+    }
+    setIsAnalyzing(false);
+  };
+
+  const analyzeText = async () => {
+    if (!text.trim()) return;
+    setIsAnalyzing(true); setError('');
+    const data = await apiFetch('/speech/analyze-text', {
+      method: 'POST',
+      body: JSON.stringify({ text, duration_seconds: duration }),
+    });
+    setAnalysis(data || SEED_ANALYSIS);
+    setIsAnalyzing(false);
+  };
+
+  return (
+    <div style={{ padding: '0 16px 24px' }}>
+      <Card pad={20} style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 14, marginBottom: 16 }}>
+        <div style={{ fontSize: 15, fontWeight: 600, color: T.ink }}>Speech Recording</div>
+        <div style={{ fontSize: 13, color: T.ink2, textAlign: 'center', maxWidth: 240 }}>
+          Record your speech, then upload for AI analysis.
+        </div>
+        <button onClick={isRecording ? stopRec : startRec} style={{
+          width: 140, height: 140, borderRadius: '50%', border: 'none', cursor: 'pointer',
+          background: isRecording
+            ? `radial-gradient(circle at 30% 30%, ${T.red}, oklch(0.50 0.18 25))`
+            : `radial-gradient(circle at 30% 30%, ${T.accent}, oklch(0.42 0.17 275))`,
+          boxShadow: isRecording
+            ? `0 0 0 12px oklch(0.60 0.20 25 / 0.15), 0 10px 30px oklch(0.60 0.20 25 / 0.35)`
+            : `0 10px 30px oklch(0.52 0.17 275 / 0.35)`,
+          transition: 'all 0.3s', display: 'flex', alignItems: 'center', justifyContent: 'center', marginTop: 4,
+        }}>
+          {isRecording
+            ? <svg width="46" height="46" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2" fill="#fff"/></svg>
+            : <svg width="56" height="56" viewBox="0 0 24 24" fill="none"><rect x="9" y="3" width="6" height="12" rx="3" fill="#fff"/><path d="M5 11a7 7 0 0014 0M12 18v3" stroke="#fff" strokeWidth="2" strokeLinecap="round"/></svg>
+          }
+        </button>
+        <div style={{ fontSize: 15, fontWeight: 600, color: T.ink }}>
+          {isRecording ? 'Tap to stop & analyze' : 'Tap to record'}
+        </div>
+        {isRecording && <div style={{ fontSize: 28, fontWeight: 700, color: T.red, fontVariantNumeric: 'tabular-nums', letterSpacing: -0.5 }}>{fmt(elapsed)}</div>}
+        {isAnalyzing && (
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, color: T.ink2, fontSize: 13 }}>
+            <Spinner/> Analyzing your speech…
+          </div>
+        )}
+        {error && <div style={{ fontSize: 12, color: T.orange, textAlign: 'center', maxWidth: 260 }}>{error}</div>}
+      </Card>
+
+      <Card pad={14} style={{ marginBottom: 16 }}>
+        <button onClick={() => setShowText(s => !s)}
+          style={{ width: '100%', display: 'flex', alignItems: 'center', justifyContent: 'space-between', background: 'none', border: 'none', padding: 0, cursor: 'pointer', fontFamily: T.font }}>
+          <span style={{ fontSize: 15, fontWeight: 600, color: T.ink }}>Quick Analyze from Text</span>
+          <span style={{ transform: showText ? 'rotate(90deg)' : '', transition: 'transform 0.2s' }}>{Icon.chevron()}</span>
+        </button>
+        {showText && (
+          <div style={{ marginTop: 12, display: 'flex', flexDirection: 'column', gap: 10 }}>
+            <textarea value={text} onChange={e => setText(e.target.value)}
+              placeholder="Paste your speech text here..."
+              style={{ minHeight: 90, padding: 10, borderRadius: 10, border: `1px solid ${T.hair}`, background: '#fff', fontFamily: T.font, fontSize: 14, color: T.ink, resize: 'vertical', outline: 'none' }}/>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+              <span style={{ fontSize: 12, color: T.ink2 }}>Duration</span>
+              <input type="range" min="30" max="900" step="30" value={duration} onChange={e => setDuration(+e.target.value)} style={{ flex: 1, accentColor: T.accent }}/>
+              <span style={{ fontSize: 12, color: T.ink2, fontVariantNumeric: 'tabular-nums', minWidth: 40 }}>{duration}s</span>
+            </div>
+            <Btn onClick={analyzeText} disabled={!text.trim() || isAnalyzing}>Analyze Text</Btn>
+          </div>
+        )}
+      </Card>
+
+      {analysis && <AnalysisReport result={analysis}/>}
+    </div>
+  );
+}
+
+function AnalysisReport({ result }) {
+  return (
+    <div>
+      <SectionTitle style={{ marginTop: 4 }}>Analysis Report</SectionTitle>
+      <Card pad={16} style={{ marginBottom: 12 }}>
+        <div style={{ display: 'flex', justifyContent: 'space-around' }}>
+          <ScoreGauge value={result.overall_score} label="Overall" color={T.accent}/>
+          <ScoreGauge value={result.wpm} maxValue={220} label="WPM" color={T.blue}/>
+          <ScoreGauge value={result.vocabulary_score * 100} label="Vocab" color={T.green}/>
+        </div>
+      </Card>
+      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10, marginBottom: 12 }}>
+        <Card pad={14} style={{ textAlign: 'center' }}>
+          <div style={{ fontSize: 11, color: T.ink2, textTransform: 'uppercase', letterSpacing: 0.5 }}>Fillers</div>
+          <div style={{ fontSize: 26, fontWeight: 700, color: T.ink, margin: '4px 0' }}>{result.total_fillers}</div>
+          <div style={{ fontSize: 11, color: T.ink3 }}>{result.filler_rate.toFixed(2)}/min</div>
+        </Card>
+        <Card pad={14} style={{ textAlign: 'center' }}>
+          <div style={{ fontSize: 11, color: T.ink2, textTransform: 'uppercase', letterSpacing: 0.5 }}>Words</div>
+          <div style={{ fontSize: 26, fontWeight: 700, color: T.ink, margin: '4px 0' }}>{result.total_words}</div>
+          <div style={{ fontSize: 11, color: T.ink3, lineHeight: 1.2 }}>{result.wpm_assessment}</div>
+        </Card>
+      </div>
+      {result.filler_counts && Object.keys(result.filler_counts).length > 0 && (
+        <Card pad={14} style={{ marginBottom: 12 }}>
+          <div style={{ fontSize: 14, fontWeight: 600, color: T.ink, marginBottom: 8 }}>Filler Breakdown</div>
+          {Object.entries(result.filler_counts).map(([word, count]) => (
+            <HBar key={word} label={word} value={count} max={Math.max(...Object.values(result.filler_counts))}/>
+          ))}
+        </Card>
+      )}
+      {result.highlighted_segments && result.highlighted_segments.length > 0 && (
+        <Card pad={14}>
+          <div style={{ fontSize: 14, fontWeight: 600, color: T.ink, marginBottom: 8 }}>Transcription</div>
+          <div style={{ background: 'rgba(60,60,67,0.04)', borderRadius: 10, padding: 12, fontSize: 14, lineHeight: 1.55, color: T.ink, fontFamily: T.font }}>
+            {result.highlighted_segments.map((seg, i) => seg.is_filler
+              ? <span key={i} style={{ background: T.red, color: '#fff', padding: '1px 6px', borderRadius: 4, fontWeight: 600 }}>{seg.text}</span>
+              : <span key={i}>{seg.text}</span>
+            )}
+          </div>
+        </Card>
+      )}
+    </div>
+  );
+}
+
+// ─────────────────────────────────────────────────────────────
+// Dashboard tab — real GET /api/sessions/stats
+// ─────────────────────────────────────────────────────────────
+function DashboardTab() {
+  const [data, setData] = React.useState(null);
+  const [loading, setLoading] = React.useState(true);
+
+  React.useEffect(() => {
+    apiFetch('/sessions/stats').then(r => {
+      if (r && r.sessions && r.sessions.length > 0) {
+        setData(r);
+      } else {
+        // Build seed-compatible shape
+        const sessions = SEED_SESSIONS;
+        setData({
+          total_sessions: sessions.length,
+          sessions,
+          aggregate_fillers: SEED_AGGREGATE_FILLERS.map(f => ({ filler_word: f.filler_word, total: f.total })),
+          personal_bests: { best_wpm: 152, fewest_fillers: 9, best_vocab: 0.74 },
+          filler_improvement_pct: -65.4,
+        });
+      }
+      setLoading(false);
+    });
+  }, []);
+
+  if (loading) return <div style={{ padding: 32, textAlign: 'center', color: T.ink2, display: 'flex', gap: 8, alignItems: 'center', justifyContent: 'center' }}><Spinner/> Loading…</div>;
+
+  const { sessions, aggregate_fillers, personal_bests, filler_improvement_pct } = data;
+  const latest = sessions[0];
+  const reversed = [...sessions].reverse();
+  const fillerRate = s => s.duration_seconds > 0 ? s.filler_count / (s.duration_seconds / 60) : 0;
+
+  const statCard = (title, value, icon) => (
+    <Card pad={12} style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 4, textAlign: 'center' }}>
+      <div style={{ color: T.accent, marginBottom: 2 }}>{icon}</div>
+      <div style={{ fontSize: 22, fontWeight: 700, color: T.ink, letterSpacing: -0.5 }}>{value}</div>
+      <div style={{ fontSize: 11, color: T.ink2 }}>{title}</div>
+    </Card>
+  );
+
+  const imp = filler_improvement_pct;
+
+  return (
+    <div style={{ padding: '0 16px 24px' }}>
+      <SectionTitle>Overview</SectionTitle>
+      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10, marginBottom: 12 }}>
+        {statCard('Total Sessions', sessions.length, Icon.chart())}
+        {statCard('Latest WPM', Math.round(latest.wpm || 0), Icon.timer())}
+        {statCard('Latest Fillers', latest.filler_count, Icon.sparkle(T.red))}
+        {statCard('Latest Vocab', `${Math.round((latest.vocabulary_score || 0) * 100)}%`, Icon.doc())}
+      </div>
+
+      {imp != null && (
+        <Card pad={12} style={{ marginBottom: 16, display: 'flex', alignItems: 'center', gap: 10 }}>
+          <div style={{ width: 28, height: 28, borderRadius: '50%', background: imp < 0 ? T.green : T.red, display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#fff', fontSize: 16, fontWeight: 700 }}>
+            {imp < 0 ? '↓' : '↑'}
+          </div>
+          <div style={{ fontSize: 13, color: T.ink }}>
+            Filler {imp < 0 ? 'improved' : 'increased'} by <b>{Math.abs(Math.round(imp))}%</b> since your first session
+          </div>
+        </Card>
+      )}
+
+      <SectionTitle>Personal Bests</SectionTitle>
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 8, marginBottom: 16 }}>
+        <Card pad={12} style={{ textAlign: 'center' }}>
+          <div>{Icon.trophy()}</div>
+          <div style={{ fontSize: 17, fontWeight: 700, color: T.ink, margin: '2px 0' }}>{Math.round(personal_bests.best_wpm || 0)}</div>
+          <div style={{ fontSize: 10, color: T.ink3 }}>Best WPM</div>
+        </Card>
+        <Card pad={12} style={{ textAlign: 'center' }}>
+          <div>{Icon.sparkle(T.orange)}</div>
+          <div style={{ fontSize: 17, fontWeight: 700, color: T.ink, margin: '2px 0' }}>{personal_bests.fewest_fillers ?? '—'}</div>
+          <div style={{ fontSize: 10, color: T.ink3 }}>Fewest Fillers</div>
+        </Card>
+        <Card pad={12} style={{ textAlign: 'center' }}>
+          <div>{Icon.medal()}</div>
+          <div style={{ fontSize: 17, fontWeight: 700, color: T.ink, margin: '2px 0' }}>{Math.round((personal_bests.best_vocab || 0) * 100)}%</div>
+          <div style={{ fontSize: 10, color: T.ink3 }}>Best Vocab</div>
+        </Card>
+      </div>
+
+      <SectionTitle>Trends</SectionTitle>
+      <Card pad={14} style={{ marginBottom: 10 }}>
+        <div style={{ fontSize: 12, fontWeight: 600, color: T.red, marginBottom: 4 }}>Filler Rate</div>
+        <TrendLine values={reversed.map(fillerRate)} color={T.red}/>
+      </Card>
+      <Card pad={14} style={{ marginBottom: 10 }}>
+        <div style={{ fontSize: 12, fontWeight: 600, color: T.blue, marginBottom: 4 }}>Words Per Minute</div>
+        <TrendLine values={reversed.map(s => s.wpm || 0)} color={T.blue}/>
+      </Card>
+      <Card pad={14} style={{ marginBottom: 16 }}>
+        <div style={{ fontSize: 12, fontWeight: 600, color: T.green, marginBottom: 4 }}>Vocabulary Score</div>
+        <TrendLine values={reversed.map(s => (s.vocabulary_score || 0) * 100)} color={T.green}/>
+      </Card>
+
+      {aggregate_fillers && aggregate_fillers.length > 0 && (
+        <>
+          <SectionTitle>Most Used Fillers (All Time)</SectionTitle>
+          <Card pad={14} style={{ marginBottom: 16 }}>
+            {aggregate_fillers.map(f => (
+              <HBar key={f.filler_word} label={f.filler_word} value={f.total} max={aggregate_fillers[0].total}/>
+            ))}
+          </Card>
+        </>
+      )}
+
+      <SectionTitle>Session History</SectionTitle>
+      <Card pad={4} style={{ marginBottom: 16 }}>
+        {sessions.map((s, i) => (
+          <div key={s.id}>
+            <div style={{ display: 'flex', alignItems: 'center', padding: '12px 12px', gap: 10 }}>
+              <div style={{ flex: 1 }}>
+                <div style={{ fontSize: 13, fontWeight: 600, color: T.ink }}>
+                  {new Date(s.date).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}
+                </div>
+                <div style={{ fontSize: 11, color: T.ink3, marginTop: 2 }}>{s.audio_filename}</div>
+              </div>
+              <div style={{ textAlign: 'right' }}>
+                <div style={{ fontSize: 13, color: T.ink, fontWeight: 500 }}>{Math.round(s.wpm || 0)} WPM</div>
+                <div style={{ fontSize: 11, color: T.ink3 }}>{s.filler_count} fillers</div>
+              </div>
+              <Chip color={T.accent}>
+                {Math.floor(s.duration_seconds / 60)}:{String(s.duration_seconds % 60).padStart(2, '0')}
+              </Chip>
+            </div>
+            {i < sessions.length - 1 && <div style={{ height: 0.5, background: T.hair, marginLeft: 12 }}/>}
+          </div>
+        ))}
+      </Card>
+    </div>
+  );
+}
+
+// ─────────────────────────────────────────────────────────────
+// Coaching tab — real POST /api/coaching/{session_id}
+// ─────────────────────────────────────────────────────────────
+function CoachingTab() {
+  const [sessions, setSessions] = React.useState(SEED_SESSIONS);
+  const [sel, setSel] = React.useState(null);
+  const [feedback, setFeedback] = React.useState(null);
+  const [loading, setLoading] = React.useState(false);
+  const [sessionsLoading, setSessionsLoading] = React.useState(true);
+
+  React.useEffect(() => {
+    apiFetch('/sessions/?limit=50').then(r => {
+      const list = r && r.sessions && r.sessions.length > 0 ? r.sessions : SEED_SESSIONS;
+      setSessions(list);
+      setSel(list[0].id);
+      setSessionsLoading(false);
+    });
+  }, []);
+
+  const getCoaching = async () => {
+    setLoading(true); setFeedback(null);
+    const data = await apiFetch(`/coaching/${sel}`, { method: 'POST' });
+    setFeedback(data || SEED_COACHING);
+    setLoading(false);
+  };
+
+  const latest = sessions[0] || {};
+  const fillerRate = latest.filler_count && latest.duration_seconds
+    ? (latest.filler_count / (latest.duration_seconds / 60)).toFixed(1)
+    : '—';
+
+  return (
+    <div style={{ padding: '0 16px 24px' }}>
+      <Card pad={14} style={{ marginBottom: 14 }}>
+        <div style={{ fontSize: 14, fontWeight: 600, color: T.ink, marginBottom: 10 }}>Select a Session</div>
+        {sessionsLoading
+          ? <div style={{ display: 'flex', alignItems: 'center', gap: 8, color: T.ink2, fontSize: 13, marginBottom: 10 }}><Spinner/> Loading sessions…</div>
+          : <select value={sel ?? ''} onChange={e => setSel(+e.target.value)}
+              style={{ width: '100%', padding: '10px 12px', borderRadius: 10, border: `1px solid ${T.hair}`, background: '#fff', fontSize: 14, fontFamily: T.font, color: T.ink, marginBottom: 10, outline: 'none' }}>
+              {sessions.map(s => <option key={s.id} value={s.id}>Session #{s.id} — {s.date}</option>)}
+            </select>
+        }
+        <Btn onClick={getCoaching} disabled={loading || !sel} style={{ width: '100%' }}
+             icon={<span style={{ display: 'inline-flex' }}>{Icon.brain('#fff')}</span>}>
+          Get Coaching Feedback
+        </Btn>
+      </Card>
+
+      {loading && (
+        <Card pad={16} style={{ textAlign: 'center', color: T.ink2, fontSize: 13, marginBottom: 14 }}>
+          <div style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+            <Spinner/> Generating coaching feedback…
+          </div>
+        </Card>
+      )}
+
+      {feedback && (
+        <>
+          <Card pad={16} style={{ textAlign: 'center', marginBottom: 14 }}>
+            <div style={{ display: 'flex', justifyContent: 'center', marginBottom: 10 }}>
+              <ScoreGauge value={feedback.overall_score} label="Score" color={T.accent}/>
+            </div>
+            <div style={{ fontSize: 13, color: T.ink2, lineHeight: 1.5 }}>{feedback.summary}</div>
+          </Card>
+          <SectionTitle>Focus Areas</SectionTitle>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, margin: '0 4px 16px' }}>
+            {(feedback.focus_areas || []).map(a => <Chip key={a} color={T.orange}>{a}</Chip>)}
+          </div>
+          <SectionTitle>Coaching Tips</SectionTitle>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 10, marginBottom: 14 }}>
+            {(feedback.tips || []).map((tip, i) => (
+              <div key={i} style={{ display: 'flex', gap: 12, padding: 12, background: 'oklch(0.58 0.14 245 / 0.05)', border: `1px solid oklch(0.58 0.14 245 / 0.12)`, borderRadius: 12 }}>
+                <div style={{ width: 22, height: 22, borderRadius: '50%', background: T.accent, color: '#fff', fontSize: 11, fontWeight: 700, flexShrink: 0, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>{i + 1}</div>
+                <div style={{ fontSize: 13, color: T.ink, lineHeight: 1.5 }}>{tip}</div>
+              </div>
+            ))}
+          </div>
+          <div style={{ fontSize: 10, color: T.ink3, textAlign: 'center', marginBottom: 14 }}>Method: {feedback.method}</div>
+        </>
+      )}
+
+      <div style={{ height: 0.5, background: T.hair, margin: '8px 0 14px' }}/>
+      <SectionTitle>Quick Insights (Latest Session)</SectionTitle>
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 8 }}>
+        <Card pad={12} style={{ textAlign: 'center' }}>
+          <div style={{ fontSize: 15, fontWeight: 700, color: T.red }}>{fillerRate}/min</div>
+          <div style={{ fontSize: 10, color: T.ink3, marginTop: 3 }}>Filler Rate</div>
+        </Card>
+        <Card pad={12} style={{ textAlign: 'center' }}>
+          <div style={{ fontSize: 15, fontWeight: 700, color: T.blue }}>{Math.round(latest.wpm || 0)} WPM</div>
+          <div style={{ fontSize: 10, color: T.ink3, marginTop: 3 }}>Pace</div>
+        </Card>
+        <Card pad={12} style={{ textAlign: 'center' }}>
+          <div style={{ fontSize: 15, fontWeight: 700, color: T.green }}>{Math.round((latest.vocabulary_score || 0) * 100)}%</div>
+          <div style={{ fontSize: 10, color: T.ink3, marginTop: 3 }}>Vocabulary</div>
+        </Card>
+      </div>
+    </div>
+  );
+}
+
+// ─────────────────────────────────────────────────────────────
+// Pathways tab — real GET /api/pathways/ and PUT toggle
+// ─────────────────────────────────────────────────────────────
+function PathwaysTab() {
+  const [paths, setPaths] = React.useState(SEED_PATHWAYS);
+  const [sel, setSel] = React.useState('Presentation Mastery');
+  const [projects, setProjects] = React.useState(SEED_PROJECTS);
+  const [loading, setLoading] = React.useState(true);
+  const [detail, setDetail] = React.useState(null);
+
+  React.useEffect(() => {
+    apiFetch('/pathways/').then(r => {
+      if (r && r.paths && r.paths.length > 0) setPaths(r.paths);
+      setLoading(false);
+    });
+  }, []);
+
+  React.useEffect(() => {
+    setLoading(true);
+    apiFetch(`/pathways/${encodeURIComponent(sel)}`).then(r => {
+      if (r && r.projects) {
+        setProjects(r.projects);
+        setDetail(r);
+      } else {
+        setProjects(SEED_PROJECTS);
+        setDetail(null);
+      }
+      setLoading(false);
+    });
+  }, [sel]);
+
+  const toggle = async (n, current) => {
+    const newVal = !current;
+    setProjects(ps => ps.map(p => p.number === n ? { ...p, completed: newVal, completed_date: newVal ? new Date().toISOString().slice(0, 10) : null } : p));
+    await apiFetch(`/pathways/${encodeURIComponent(sel)}/${n}`, {
+      method: 'PUT', body: JSON.stringify({ completed: newVal }),
+    });
+  };
+
+  const pathInfo = paths.find(p => p.name === sel) || {};
+  const completed = projects.filter(p => p.completed).length;
+  const progress = projects.length > 0 ? completed / projects.length : 0;
+  const byLevel = {};
+  projects.forEach(p => { (byLevel[p.level] = byLevel[p.level] || []).push(p); });
+
+  return (
+    <div style={{ padding: '0 16px 24px' }}>
+      <Card pad={14} style={{ marginBottom: 14 }}>
+        <div style={{ fontSize: 14, fontWeight: 600, color: T.ink, marginBottom: 8 }}>Select Your Path</div>
+        <select value={sel} onChange={e => setSel(e.target.value)}
+          style={{ width: '100%', padding: '10px 12px', borderRadius: 10, border: `1px solid ${T.hair}`, background: '#fff', fontSize: 14, fontFamily: T.font, color: T.ink, outline: 'none' }}>
+          {paths.map(p => <option key={p.name} value={p.name}>{p.name}</option>)}
+        </select>
+      </Card>
+
+      <div style={{ fontSize: 13, color: T.ink2, margin: '0 4px 10px', lineHeight: 1.45 }}>{pathInfo.description}</div>
+
+      <Card pad={14} style={{ marginBottom: 16 }}>
+        <div style={{ height: 8, borderRadius: 4, background: 'rgba(60,60,67,0.08)', overflow: 'hidden', marginBottom: 8 }}>
+          <div style={{ width: `${progress * 100}%`, height: '100%', background: T.accent, transition: 'width 0.4s' }}/>
+        </div>
+        <div style={{ fontSize: 13, fontWeight: 600, color: T.ink, textAlign: 'center' }}>
+          {completed}/{projects.length} projects completed ({Math.round(progress * 100)}%)
+        </div>
+      </Card>
+
+      {loading
+        ? <div style={{ textAlign: 'center', padding: 24, color: T.ink2, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8 }}><Spinner/> Loading projects…</div>
+        : Object.keys(byLevel).sort().map(lv => (
+          <div key={lv} style={{ marginBottom: 16 }}>
+            <div style={{ fontSize: 16, fontWeight: 700, color: T.ink, margin: '0 4px 8px', letterSpacing: -0.3 }}>Level {lv}</div>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+              {byLevel[lv].map(p => (
+                <Card key={p.number} pad={12} style={{ display: 'flex', alignItems: 'flex-start', gap: 10 }}>
+                  <button onClick={() => toggle(p.number, p.completed)} style={{ background: 'none', border: 'none', padding: 0, cursor: 'pointer', marginTop: 2 }}>
+                    {p.completed ? Icon.check() : Icon.circle()}
+                  </button>
+                  <div style={{ flex: 1 }}>
+                    <div style={{ display: 'flex', gap: 8, alignItems: 'center', marginBottom: 3 }}>
+                      <span style={{ fontSize: 11, fontWeight: 700, color: T.accent, textTransform: 'uppercase', letterSpacing: 0.4 }}>Project {p.number}</span>
+                      {p.completed && <span style={{ fontSize: 10, color: T.green, fontWeight: 600 }}>✓ Completed</span>}
+                    </div>
+                    <div style={{ fontSize: 14, fontWeight: 600, color: T.ink, textDecoration: p.completed ? 'line-through' : 'none', opacity: p.completed ? 0.6 : 1 }}>{p.name}</div>
+                    <div style={{ fontSize: 12, color: T.ink2, marginTop: 3, lineHeight: 1.4 }}>{p.objective}</div>
+                  </div>
+                </Card>
+              ))}
+            </div>
+          </div>
+        ))
+      }
+    </div>
+  );
+}
+
+// ─────────────────────────────────────────────────────────────
+// Meeting tab — real API for topics, roles, timer config
+// ─────────────────────────────────────────────────────────────
+function MeetingTab() {
+  const [sub, setSub] = React.useState('timer');
+  const tabs = [
+    { k: 'timer', label: 'Timer', icon: Icon.timer },
+    { k: 'topics', label: 'Topics', icon: Icon.questionBubble },
+    { k: 'ah', label: 'Ah Counter', icon: Icon.hand },
+    { k: 'roles', label: 'Roles', icon: Icon.person },
+  ];
+  return (
+    <div style={{ padding: '0 16px 24px' }}>
+      <div style={{ display: 'flex', gap: 4, padding: 3, background: 'rgba(60,60,67,0.08)', borderRadius: 10, marginBottom: 16 }}>
+        {tabs.map(t => (
+          <button key={t.k} onClick={() => setSub(t.k)} style={{
+            flex: 1, padding: '7px 4px', border: 'none', background: sub === t.k ? '#fff' : 'transparent', borderRadius: 8,
+            boxShadow: sub === t.k ? '0 1px 2px rgba(0,0,0,0.06)' : 'none',
+            fontFamily: T.font, fontSize: 11, fontWeight: 600, color: sub === t.k ? T.ink : T.ink2,
+            cursor: 'pointer', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 2,
+          }}>
+            {t.icon(sub === t.k ? T.ink : T.ink2)}{t.label}
+          </button>
+        ))}
+      </div>
+      {sub === 'timer' && <SpeechTimer/>}
+      {sub === 'topics' && <TableTopics/>}
+      {sub === 'ah' && <AhCounter/>}
+      {sub === 'roles' && <Roles/>}
+    </div>
+  );
+}
+
+function SpeechTimer() {
+  const [g, sg] = React.useState(5), [y, sy] = React.useState(6), [r, sr] = React.useState(7);
+  const [elapsed, setElapsed] = React.useState(0);
+  const [running, setRunning] = React.useState(false);
+  const tickRef = React.useRef(null);
+  React.useEffect(() => () => clearInterval(tickRef.current), []);
+  React.useEffect(() => {
+    apiFetch('/meeting/timer-config').then(cfg => {
+      if (cfg) { sg(cfg.green_minutes); sy(cfg.yellow_minutes); sr(cfg.red_minutes); }
+    });
+  }, []);
+
+  const start = () => { setRunning(true); tickRef.current = setInterval(() => setElapsed(e => e + 1), 1000); };
+  const stop  = () => { setRunning(false); clearInterval(tickRef.current); };
+  const reset = () => { stop(); setElapsed(0); };
+  const bg = elapsed < g * 60 ? 'transparent' : elapsed < y * 60 ? T.green : elapsed < r * 60 ? T.orange : T.red;
+  const fmt = s => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+
+  const cfg = (label, val, set, color) => (
+    <div style={{ flex: 1, textAlign: 'center' }}>
+      <div style={{ fontSize: 11, fontWeight: 700, color }}>{label}</div>
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6, marginTop: 4 }}>
+        <button onClick={() => !running && set(Math.max(1, val - 1))} style={{ width: 24, height: 24, borderRadius: 6, border: 'none', background: 'rgba(60,60,67,0.08)', cursor: 'pointer', fontSize: 16, color: T.ink }}>−</button>
+        <div style={{ fontSize: 13, fontWeight: 600, color: T.ink, minWidth: 38, fontVariantNumeric: 'tabular-nums' }}>{val}m</div>
+        <button onClick={() => !running && set(Math.min(30, val + 1))} style={{ width: 24, height: 24, borderRadius: 6, border: 'none', background: 'rgba(60,60,67,0.08)', cursor: 'pointer', fontSize: 16, color: T.ink }}>+</button>
+      </div>
+    </div>
+  );
+
+  return (
+    <div>
+      <div style={{ fontSize: 18, fontWeight: 700, color: T.ink, textAlign: 'center', marginBottom: 14 }}>Speech Timer</div>
+      <Card pad={14} style={{ display: 'flex', gap: 10, marginBottom: 14 }}>
+        {cfg('GREEN', g, sg, T.green)}{cfg('YELLOW', y, sy, T.orange)}{cfg('RED', r, sr, T.red)}
+      </Card>
+      <div style={{ height: 150, borderRadius: 18, marginBottom: 14, background: bg === 'transparent' ? 'rgba(60,60,67,0.06)' : bg, display: 'flex', alignItems: 'center', justifyContent: 'center', transition: 'background 0.3s' }}>
+        <div style={{ fontSize: 54, fontWeight: 700, fontFamily: 'ui-monospace, SF Mono, monospace', color: bg === 'transparent' ? T.ink : '#fff', letterSpacing: -1 }}>{fmt(elapsed)}</div>
+      </div>
+      <div style={{ display: 'flex', gap: 8, marginBottom: 12 }}>
+        <Btn onClick={start} disabled={running} style={{ flex: 1, background: T.green }}>Start</Btn>
+        <Btn onClick={stop} disabled={!running} variant="danger" style={{ flex: 1 }}>Stop</Btn>
+        <Btn onClick={reset} variant="secondary" style={{ flex: 1 }}>Reset</Btn>
+      </div>
+      <div style={{ display: 'flex', gap: 6, justifyContent: 'center' }}>
+        <Chip color="#fff" bg={T.green}>Green {g}m</Chip>
+        <Chip color="#fff" bg={T.orange}>Yellow {y}m</Chip>
+        <Chip color="#fff" bg={T.red}>Red {r}m</Chip>
+      </div>
+    </div>
+  );
+}
+
+function TableTopics() {
+  const [topics, setTopics] = React.useState(SEED_TOPICS);
+  const [topic, setTopic] = React.useState(null);
+  React.useEffect(() => {
+    apiFetch('/meeting/topics').then(r => { if (r && r.topics) setTopics(r.topics); });
+  }, []);
+  const pick = () => setTopic(topics[Math.floor(Math.random() * topics.length)]);
+  return (
+    <div>
+      <div style={{ fontSize: 18, fontWeight: 700, color: T.ink, textAlign: 'center', marginBottom: 8 }}>Table Topics</div>
+      <div style={{ fontSize: 13, color: T.ink2, textAlign: 'center', marginBottom: 16 }}>Get a random impromptu speaking topic.</div>
+      <Btn onClick={pick} icon={<span style={{ display: 'inline-flex' }}>{Icon.dice()}</span>} style={{ width: '100%', marginBottom: 16 }}>Generate Topic</Btn>
+      {topic && (
+        <div style={{ padding: 24, borderRadius: 18, background: `linear-gradient(135deg, ${T.accent}, oklch(0.48 0.17 305))`, color: '#fff', fontSize: 17, fontWeight: 600, textAlign: 'center', lineHeight: 1.4, letterSpacing: -0.2, boxShadow: '0 10px 30px oklch(0.52 0.17 275 / 0.3)' }}>
+          {topic}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function AhCounter() {
+  const [speakers, setSpeakers] = React.useState([{ name: 'Sarah K.', count: 2 }, { name: 'Marcus T.', count: 5 }]);
+  const [name, setName] = React.useState('');
+  const add  = () => { if (!name.trim()) return; setSpeakers([...speakers, { name: name.trim(), count: 0 }]); setName(''); };
+  const bump = i => setSpeakers(speakers.map((s, j) => j === i ? { ...s, count: s.count + 1 } : s));
+  const zero = i => setSpeakers(speakers.map((s, j) => j === i ? { ...s, count: 0 } : s));
+  return (
+    <div>
+      <div style={{ fontSize: 18, fontWeight: 700, color: T.ink, textAlign: 'center', marginBottom: 6 }}>Ah Counter</div>
+      <div style={{ fontSize: 13, color: T.ink2, textAlign: 'center', marginBottom: 14 }}>Tap to count filler words for speakers.</div>
+      <div style={{ display: 'flex', gap: 8, marginBottom: 14 }}>
+        <input value={name} onChange={e => setName(e.target.value)} placeholder="Speaker name"
+          style={{ flex: 1, padding: '10px 12px', borderRadius: 10, border: `1px solid ${T.hair}`, fontSize: 14, fontFamily: T.font, outline: 'none' }}/>
+        <Btn onClick={add}>Add</Btn>
+      </div>
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+        {speakers.map((s, i) => (
+          <Card key={i} pad={12} style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+            <div style={{ flex: 1 }}>
+              <div style={{ fontSize: 14, fontWeight: 600, color: T.ink }}>{s.name}</div>
+              <div style={{ fontSize: 11, color: T.ink3, marginTop: 2 }}>{s.count} filler words</div>
+            </div>
+            <button onClick={() => zero(i)} style={{ width: 32, height: 32, borderRadius: 8, border: 'none', background: 'rgba(60,60,67,0.08)', cursor: 'pointer' }}>{Icon.refresh()}</button>
+            <button onClick={() => bump(i)} style={{ width: 56, height: 44, borderRadius: 10, border: 'none', background: T.red, color: '#fff', fontSize: 16, fontWeight: 700, cursor: 'pointer' }}>+1</button>
+          </Card>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function Roles() {
+  const [roles, setRoles] = React.useState(SEED_ROLES);
+  const [assigns, setAssigns] = React.useState({});
+  React.useEffect(() => {
+    apiFetch('/meeting/roles').then(r => { if (r && r.roles) setRoles(r.roles); });
+  }, []);
+  return (
+    <div>
+      <div style={{ fontSize: 18, fontWeight: 700, color: T.ink, textAlign: 'center', marginBottom: 14 }}>Meeting Roles</div>
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+        {roles.map(r => (
+          <Card key={r.role} pad={12} style={{ display: 'flex', gap: 10, alignItems: 'flex-start' }}>
+            <div style={{ flex: 1 }}>
+              <div style={{ fontSize: 13, fontWeight: 600, color: T.ink }}>{r.role}</div>
+              <div style={{ fontSize: 11, color: T.ink2, marginTop: 3, lineHeight: 1.4 }}>{r.description}</div>
+            </div>
+            <input placeholder="Assign…" value={assigns[r.role] || ''} onChange={e => setAssigns({ ...assigns, [r.role]: e.target.value })}
+              style={{ width: 110, padding: '6px 8px', borderRadius: 8, border: `1px solid ${T.hair}`, fontSize: 12, fontFamily: T.font, outline: 'none' }}/>
+          </Card>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+// ─────────────────────────────────────────────────────────────
+// Speech Prep tab — real outlines API + practice timer
+// ─────────────────────────────────────────────────────────────
+function PrepTab() {
+  const [sub, setSub] = React.useState('outline');
+  const tabs = [
+    { k: 'outline', label: 'Outline', icon: Icon.doc },
+    { k: 'timer', label: 'Timer', icon: Icon.timer },
+    { k: 'count', label: 'Word Count', icon: Icon.chart },
+  ];
+  return (
+    <div style={{ padding: '0 16px 24px' }}>
+      <div style={{ display: 'flex', gap: 4, padding: 3, background: 'rgba(60,60,67,0.08)', borderRadius: 10, marginBottom: 16 }}>
+        {tabs.map(t => (
+          <button key={t.k} onClick={() => setSub(t.k)} style={{
+            flex: 1, padding: '7px 4px', border: 'none', background: sub === t.k ? '#fff' : 'transparent', borderRadius: 8,
+            boxShadow: sub === t.k ? '0 1px 2px rgba(0,0,0,0.06)' : 'none',
+            fontFamily: T.font, fontSize: 12, fontWeight: 600, color: sub === t.k ? T.ink : T.ink2,
+            cursor: 'pointer', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 2,
+          }}>
+            {t.icon(sub === t.k ? T.ink : T.ink2)}{t.label}
+          </button>
+        ))}
+      </div>
+      {sub === 'outline' && <OutlineBuilder/>}
+      {sub === 'timer'   && <PracticeTimer/>}
+      {sub === 'count'   && <WordCount/>}
+    </div>
+  );
+}
+
+function OutlineBuilder() {
+  const [f, setF] = React.useState({ title: '', opening: '', p1: '', p2: '', p3: '', conclusion: '', cta: '' });
+  const [saved, setSaved] = React.useState([]);
+  const [loading, setLoading] = React.useState(true);
+  const [success, setSuccess] = React.useState(false);
+
+  const loadOutlines = () => {
+    apiFetch('/outlines/').then(r => {
+      setSaved(r && r.outlines ? r.outlines.map(o => ({
+        id: o.id, title: o.title, opening: o.opening || '',
+        word_count: o.word_count || 0, estimated_time: o.estimated_time || '—',
+      })) : [
+        { id: 3, title: 'The Power of Deliberate Practice', opening: 'Ten thousand hours is a myth — quality beats quantity.', word_count: 687, estimated_time: '4:54' },
+        { id: 2, title: 'Why We Fear Public Speaking', opening: 'The stage is a mirror.', word_count: 542, estimated_time: '3:52' },
+      ]);
+      setLoading(false);
+    });
+  };
+
+  React.useEffect(() => { loadOutlines(); }, []);
+
+  const set = (k, v) => setF({ ...f, [k]: v });
+
+  const save = async () => {
+    if (!f.title.trim()) return;
+    const res = await apiFetch('/outlines/', {
+      method: 'POST',
+      body: JSON.stringify({ title: f.title, opening: f.opening, point1: f.p1, point2: f.p2, point3: f.p3, conclusion: f.conclusion, cta: f.cta }),
+    });
+    if (res) {
+      loadOutlines();
+    } else {
+      const wordCount = Object.values(f).join(' ').trim().split(/\s+/).filter(Boolean).length;
+      const mins = Math.floor(wordCount / 140), secs = Math.round(((wordCount / 140) % 1) * 60);
+      setSaved([{ id: Date.now(), title: f.title, opening: f.opening, word_count: wordCount, estimated_time: `${mins}:${String(secs).padStart(2,'0')}` }, ...saved]);
+    }
+    setF({ title: '', opening: '', p1: '', p2: '', p3: '', conclusion: '', cta: '' });
+    setSuccess(true); setTimeout(() => setSuccess(false), 1600);
+  };
+
+  const remove = async (id) => {
+    await apiFetch(`/outlines/${id}`, { method: 'DELETE' });
+    setSaved(saved.filter(o => o.id !== id));
+  };
+
+  const field = (label, k, icon, multi) => (
+    <div>
+      <div style={{ fontSize: 11, fontWeight: 700, color: T.ink2, textTransform: 'uppercase', letterSpacing: 0.5, marginBottom: 4, display: 'flex', alignItems: 'center', gap: 6 }}>
+        {icon} {label}
+      </div>
+      {multi
+        ? <textarea value={f[k]} onChange={e => set(k, e.target.value)} style={{ width: '100%', minHeight: 54, padding: 9, borderRadius: 9, border: `1px solid ${T.hair}`, background: '#fff', fontSize: 13, fontFamily: T.font, color: T.ink, resize: 'vertical', outline: 'none', boxSizing: 'border-box' }}/>
+        : <input value={f[k]} onChange={e => set(k, e.target.value)} style={{ width: '100%', padding: '9px 10px', borderRadius: 9, border: `1px solid ${T.hair}`, background: '#fff', fontSize: 14, fontFamily: T.font, color: T.ink, outline: 'none', boxSizing: 'border-box' }}/>
+      }
+    </div>
+  );
+
+  return (
+    <div>
+      <div style={{ fontSize: 18, fontWeight: 700, color: T.ink, textAlign: 'center', marginBottom: 14 }}>Speech Outline Builder</div>
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 10, marginBottom: 14 }}>
+        {field('Speech Title', 'title', '✎')}
+        {field('Opening Hook', 'opening', '✦', true)}
+        {field('Point 1', 'p1', '①', true)}
+        {field('Point 2', 'p2', '②', true)}
+        {field('Point 3', 'p3', '③', true)}
+        {field('Conclusion', 'conclusion', '✓', true)}
+        {field('Call to Action', 'cta', '📢', true)}
+      </div>
+      <Btn onClick={save} disabled={!f.title.trim()} style={{ width: '100%', marginBottom: 10 }}>Save Outline</Btn>
+      {success && <div style={{ textAlign: 'center', color: T.green, fontSize: 13, fontWeight: 600, marginBottom: 10 }}>✓ Outline saved!</div>}
+      <div style={{ height: 0.5, background: T.hair, margin: '14px 0' }}/>
+      <SectionTitle>Saved Outlines</SectionTitle>
+      {loading
+        ? <div style={{ textAlign: 'center', color: T.ink2, padding: 16, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8 }}><Spinner/> Loading…</div>
+        : <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+            {saved.map(o => (
+              <Card key={o.id} pad={12}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8 }}>
+                  <div style={{ fontSize: 14, fontWeight: 600, color: T.ink, flex: 1 }}>{o.title}</div>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                    <div style={{ fontSize: 11, color: T.ink3, whiteSpace: 'nowrap' }}>{o.word_count} words • {o.estimated_time}</div>
+                    <button onClick={() => remove(o.id)} style={{ background: 'none', border: 'none', cursor: 'pointer', padding: 2 }}>{Icon.trash()}</button>
+                  </div>
+                </div>
+                {o.opening && <div style={{ fontSize: 12, color: T.ink2, marginTop: 4, lineHeight: 1.4 }}><span style={{ color: T.ink3 }}>Opening: </span>{o.opening}</div>}
+              </Card>
+            ))}
+          </div>
+      }
+    </div>
+  );
+}
+
+function PracticeTimer() {
+  const [mins, setMins] = React.useState(7);
+  const [remain, setRemain] = React.useState(420);
+  const [total, setTotal] = React.useState(420);
+  const [running, setRun] = React.useState(false);
+  const tickRef = React.useRef(null);
+  React.useEffect(() => () => clearInterval(tickRef.current), []);
+  React.useEffect(() => { if (!running) { setTotal(mins * 60); setRemain(mins * 60); } }, [mins]);
+
+  const start = () => {
+    if (remain <= 0) { setRemain(mins * 60); setTotal(mins * 60); }
+    setRun(true);
+    tickRef.current = setInterval(() => setRemain(r => { if (r <= 1) { clearInterval(tickRef.current); setRun(false); return 0; } return r - 1; }), 1000);
+  };
+  const stop = () => { setRun(false); clearInterval(tickRef.current); };
+  const progress = total > 0 ? remain / total : 0;
+  const color = progress > 0.3 ? T.green : progress > 0.1 ? T.orange : T.red;
+  const fmt = s => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+  const size = 220, r = size / 2 - 10, circ = 2 * Math.PI * r;
+
+  return (
+    <div>
+      <div style={{ fontSize: 18, fontWeight: 700, color: T.ink, textAlign: 'center', marginBottom: 14 }}>Practice Timer</div>
+      <Card pad={12} style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 10, marginBottom: 18 }}>
+        <span style={{ fontSize: 13, color: T.ink }}>Duration:</span>
+        <button onClick={() => !running && setMins(Math.max(1, mins - 1))} style={{ width: 28, height: 28, borderRadius: 8, border: 'none', background: 'rgba(60,60,67,0.08)', cursor: 'pointer', fontSize: 18 }}>−</button>
+        <div style={{ fontSize: 14, fontWeight: 700, color: T.ink, minWidth: 60, textAlign: 'center' }}>{mins} min</div>
+        <button onClick={() => !running && setMins(Math.min(60, mins + 1))} style={{ width: 28, height: 28, borderRadius: 8, border: 'none', background: 'rgba(60,60,67,0.08)', cursor: 'pointer', fontSize: 18 }}>+</button>
+      </Card>
+      <div style={{ position: 'relative', width: size, height: size, margin: '0 auto 18px' }}>
+        <svg width={size} height={size} style={{ transform: 'rotate(-90deg)' }}>
+          <circle cx={size/2} cy={size/2} r={r} fill="none" stroke={color} strokeOpacity={0.15} strokeWidth={14}/>
+          <circle cx={size/2} cy={size/2} r={r} fill="none" stroke={color} strokeWidth={14} strokeLinecap="round"
+                  strokeDasharray={`${circ * progress} ${circ}`} style={{ transition: 'stroke-dasharray 1s linear, stroke 0.3s' }}/>
+        </svg>
+        <div style={{ position: 'absolute', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+          {remain <= 0
+            ? <div style={{ fontSize: 24, fontWeight: 800, color: T.red, letterSpacing: -0.5 }}>TIME'S UP</div>
+            : <div style={{ fontSize: 42, fontWeight: 700, fontFamily: 'ui-monospace, SF Mono, monospace', color: T.ink, letterSpacing: -1 }}>{fmt(remain)}</div>
+          }
+        </div>
+      </div>
+      <div style={{ display: 'flex', gap: 8 }}>
+        <Btn onClick={start} disabled={running} style={{ flex: 1, background: T.green }}>Start</Btn>
+        <Btn onClick={stop} disabled={!running} variant="danger" style={{ flex: 1 }}>Stop</Btn>
+      </div>
+    </div>
+  );
+}
+
+function WordCount() {
+  const [text, setText] = React.useState('');
+  const [wpm, setWpm] = React.useState(140);
+  const words = text.trim() ? text.trim().split(/\s+/).length : 0;
+  const chars = text.length;
+  const sentences = text.split(/[.!?]+/).filter(s => s.trim()).length;
+  const seconds = words > 0 ? Math.round((words / wpm) * 60) : 0;
+  const time = `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
+  const avg = sentences > 0 ? words / sentences : 0;
+  let fb = 'Good sentence length for spoken delivery.', fbC = T.green, fbIcon = '✓';
+  if (avg > 25) { fb = 'Sentences are quite long. Consider breaking them up.'; fbC = T.orange; fbIcon = '⚠'; }
+  else if (avg < 10 && avg > 0) { fb = 'Sentences are short. Consider varying length.'; fbC = T.blue; fbIcon = 'ℹ'; }
+
+  return (
+    <div>
+      <div style={{ fontSize: 18, fontWeight: 700, color: T.ink, textAlign: 'center', marginBottom: 14 }}>Word Count & Time Estimator</div>
+      <textarea value={text} onChange={e => setText(e.target.value)} placeholder="Paste or type your speech here..."
+        style={{ width: '100%', minHeight: 140, padding: 10, borderRadius: 10, border: `1px solid ${T.hair}`, background: '#fff', fontSize: 14, fontFamily: T.font, color: T.ink, resize: 'vertical', outline: 'none', boxSizing: 'border-box', marginBottom: 12 }}/>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 14 }}>
+        <span style={{ fontSize: 12, color: T.ink2, whiteSpace: 'nowrap' }}>Pace: {wpm} WPM</span>
+        <input type="range" min="100" max="200" step="5" value={wpm} onChange={e => setWpm(+e.target.value)} style={{ flex: 1, accentColor: T.accent }}/>
+      </div>
+      {words > 0 && (
+        <>
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8, marginBottom: 12 }}>
+            {[['Words', words], ['Characters', chars], ['Sentences', sentences], ['Est. Time', time]].map(([label, val]) => (
+              <Card key={label} pad={12} style={{ textAlign: 'center' }}>
+                <div style={{ fontSize: 20, fontWeight: 700, color: T.ink }}>{val}</div>
+                <div style={{ fontSize: 11, color: T.ink2, marginTop: 2 }}>{label}</div>
+              </Card>
+            ))}
+          </div>
+          <div style={{ padding: 12, borderRadius: 12, background: `${fbC}1a`, display: 'flex', alignItems: 'center', gap: 8 }}>
+            <span style={{ color: fbC, fontSize: 16 }}>{fbIcon}</span>
+            <span style={{ fontSize: 13, color: T.ink }}>{fb}</span>
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
+
+// ─────────────────────────────────────────────────────────────
+// Tab bar + Phone shell
+// ─────────────────────────────────────────────────────────────
+const ACCENT_MAP = { indigo: 'oklch(0.52 0.17 275)', teal: 'oklch(0.60 0.13 195)', plum: 'oklch(0.50 0.16 330)', amber: 'oklch(0.68 0.15 70)' };
+
+const TABS = [
+  { k: 'record',    label: 'Record',    icon: Icon.mic,    title: 'Record & Analyze', Comp: RecordTab },
+  { k: 'dashboard', label: 'Dashboard', icon: Icon.chart,  title: 'Dashboard',        Comp: DashboardTab },
+  { k: 'coach',     label: 'Coach',     icon: Icon.brain,  title: 'AI Coach',         Comp: CoachingTab },
+  { k: 'pathways',  label: 'Pathways',  icon: Icon.map,    title: 'Pathways',         Comp: PathwaysTab },
+  { k: 'meeting',   label: 'Meeting',   icon: Icon.people, title: 'Meeting Companion', Comp: MeetingTab },
+  { k: 'prep',      label: 'Prep',      icon: Icon.doc,    title: 'Speech Prep',      Comp: PrepTab },
+];
+
+function Phone({ accent }) {
+  const [tab, setTab] = React.useState('record');
+  React.useEffect(() => { T.accent = ACCENT_MAP[accent] || ACCENT_MAP.indigo; }, [accent]);
+  const current = TABS.find(t => t.k === tab);
+  const TabComp = current.Comp;
+  return (
+    <IOSDevice title={current.title}>
+      <div className="phone-scroll" style={{ paddingTop: 8, paddingBottom: 100 }}>
+        <TabComp key={tab}/>
+      </div>
+      <div style={{
+        position: 'absolute', bottom: 10, left: 10, right: 10, zIndex: 55, height: 64, borderRadius: 22, overflow: 'hidden',
+        background: 'rgba(255,255,255,0.75)', backdropFilter: 'blur(20px) saturate(180%)', WebkitBackdropFilter: 'blur(20px) saturate(180%)',
+        boxShadow: '0 8px 24px rgba(15,15,20,0.08), inset 0 0 0 0.5px rgba(15,15,20,0.08)',
+        display: 'flex', alignItems: 'center', padding: '0 4px',
+      }}>
+        {TABS.map(t => {
+          const active = t.k === tab;
+          return (
+            <button key={t.k} onClick={() => setTab(t.k)} style={{
+              flex: 1, height: '100%', border: 'none', background: 'transparent',
+              display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 3,
+              cursor: 'pointer', color: active ? T.accent : 'rgba(60,60,67,0.6)', transition: 'color 0.15s',
+            }}>
+              <div style={{ opacity: active ? 1 : 0.85 }}>{t.icon(active ? T.accent : 'rgba(60,60,67,0.6)')}</div>
+              <div style={{ fontSize: 10, fontWeight: active ? 700 : 500, letterSpacing: -0.1 }}>{t.label}</div>
+            </button>
+          );
+        })}
+      </div>
+    </IOSDevice>
+  );
+}
+
+// ─────────────────────────────────────────────────────────────
+// Root app
+// ─────────────────────────────────────────────────────────────
+function App() {
+  const [accent, setAccent] = React.useState('indigo');
+  const [backendOnline, setBackendOnline] = React.useState(null);
+
+  React.useEffect(() => {
+    fetch('http://localhost:8000/')
+      .then(r => setBackendOnline(r.ok))
+      .catch(() => setBackendOnline(false));
+  }, []);
+
+  return (
+    <div style={{
+      minHeight: '100vh', padding: 32,
+      display: 'flex', alignItems: 'center', justifyContent: 'center',
+      gap: 48, flexWrap: 'wrap',
+      background: `radial-gradient(1200px 600px at 20% 0%, oklch(0.97 0.02 80) 0%, transparent 60%), radial-gradient(900px 500px at 80% 100%, oklch(0.96 0.025 280) 0%, transparent 55%), oklch(0.965 0.005 90)`,
+    }}>
+      {/* Summary panel */}
+      <div style={{ maxWidth: 360, color: T.ink, fontFamily: 'Inter, -apple-system, system-ui' }}>
+        <div style={{ marginBottom: 10 }}>
+          {backendOnline !== null && <BackendBadge online={backendOnline}/>}
+        </div>
+        <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6, padding: '4px 10px', borderRadius: 999, background: 'rgba(60,60,67,0.06)', fontSize: 11, fontWeight: 600, color: T.ink2, textTransform: 'uppercase', letterSpacing: 0.6, marginBottom: 14 }}>
+          <span style={{ width: 6, height: 6, borderRadius: 999, background: T.green }}/>
+          Implemented in codebase
+        </div>
+        <h1 style={{ fontSize: 34, fontWeight: 800, letterSpacing: -0.8, margin: '0 0 10px', lineHeight: 1.1 }}>SpeakBetter</h1>
+        <div style={{ fontSize: 15, color: T.ink2, lineHeight: 1.55, marginBottom: 22 }}>
+          A 6-tab SwiftUI companion app for speech improvement. This prototype connects to your running FastAPI backend at <code style={{ fontFamily: 'ui-monospace', fontSize: 12, background: 'rgba(60,60,67,0.06)', padding: '1px 5px', borderRadius: 4 }}>localhost:8000</code>.
+        </div>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 10, marginBottom: 20 }}>
+          {[
+            { n: '01', t: 'Record & Analyze', d: 'Mic recording → POST /speech/analyze; text → POST /speech/analyze-text. Returns score gauges, fillers, highlighted transcript.' },
+            { n: '02', t: 'Dashboard',        d: 'GET /sessions/stats — filler/WPM/vocab trends, personal bests, aggregate fillers, session history.' },
+            { n: '03', t: 'AI Coach',         d: 'POST /coaching/{session_id} — summary, focus areas, numbered tips, method label.' },
+            { n: '04', t: 'Pathways',         d: 'GET /pathways/, GET /pathways/{name}, PUT /pathways/{name}/{n} — 5 paths, tap-to-toggle completion.' },
+            { n: '05', t: 'Meeting',          d: 'Speech Timer (config from /meeting/timer-config), Topics (/meeting/topics), Ah Counter, Roles (/meeting/roles).' },
+            { n: '06', t: 'Speech Prep',      d: 'Outline Builder (CRUD via /outlines/), radial Practice Timer, Word Count + time estimator.' },
+          ].map(r => (
+            <div key={r.n} style={{ display: 'flex', gap: 12, padding: '10px 2px', borderTop: '0.5px solid rgba(60,60,67,0.10)' }}>
+              <div style={{ fontSize: 11, fontWeight: 700, color: T.ink3, fontFamily: 'ui-monospace', paddingTop: 2, minWidth: 18 }}>{r.n}</div>
+              <div style={{ flex: 1 }}>
+                <div style={{ fontSize: 14, fontWeight: 600, color: T.ink }}>{r.t}</div>
+                <div style={{ fontSize: 12, color: T.ink2, lineHeight: 1.45, marginTop: 3 }}>{r.d}</div>
+              </div>
+            </div>
+          ))}
+        </div>
+
+        <div style={{ padding: 12, borderRadius: 12, background: 'rgba(60,60,67,0.04)', fontSize: 12, color: T.ink2, lineHeight: 1.5, marginBottom: 16 }}>
+          <b style={{ color: T.ink }}>Backend (FastAPI):</b> routers for
+          <code style={{ fontFamily: 'ui-monospace' }}> speech, sessions, coaching, pathways, outlines, meeting</code> — SQLite +
+          <code style={{ fontFamily: 'ui-monospace' }}> transcription_service, speech_analyzer, ai_coach</code>.
+        </div>
+
+        <div>
+          <div style={{ fontSize: 11, color: T.ink2, textTransform: 'uppercase', letterSpacing: 0.5, marginBottom: 8 }}>Accent Color</div>
+          <div style={{ display: 'flex', gap: 8 }}>
+            {['indigo', 'teal', 'plum', 'amber'].map(a => (
+              <button key={a} onClick={() => setAccent(a)} style={{
+                flex: 1, height: 34, borderRadius: 10, cursor: 'pointer',
+                border: accent === a ? '2px solid oklch(0.22 0.02 270)' : '2px solid transparent',
+                background: ACCENT_MAP[a], color: '#fff', fontSize: 10, fontWeight: 600, textTransform: 'capitalize',
+              }}>{a}</button>
+            ))}
+          </div>
+        </div>
+      </div>
+
+      {/* Phone */}
+      <Phone accent={accent}/>
+    </div>
+  );
+}
+
+ReactDOM.createRoot(document.getElementById('root')).render(<App/>);
+</script>
+</body>
+</html>
