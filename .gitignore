@@ -10,6 +10,15 @@ venv/
 
 # App database
 speaking_app.db
+backend/speaking_app.db
 
 # macOS
 .DS_Store
+
+# Screenshots
+ios_screenshot.png
+
+# Xcode
+*.xcuserdata
+xcuserdata/
+DerivedData/

@@ -2,7 +2,7 @@
 
 import random
 
-from config import CLAUDE_API_KEY, IDEAL_WPM_MIN, IDEAL_WPM_MAX
+from config import OPENAI_API_KEY, IDEAL_WPM_MIN, IDEAL_WPM_MAX
 
 
 # Pre-written coaching tips organized by category
@@ -88,7 +88,7 @@ def get_coaching_feedback(analysis_results):
     Returns:
         dict with coaching feedback sections.
     """
-    if CLAUDE_API_KEY and CLAUDE_API_KEY != "your-claude-api-key-here":
+    if OPENAI_API_KEY and OPENAI_API_KEY != "your-openai-api-key-here":
         return _ai_coaching(analysis_results)
     else:
         return _rule_based_coaching(analysis_results)
@@ -195,17 +195,16 @@ def _rule_based_coaching(analysis):
 
 
 def _ai_coaching(analysis):
-    """Generate personalized coaching feedback using Claude API."""
+    """Generate personalized coaching feedback using OpenAI API."""
     import json
 
     try:
-        import anthropic
+        from openai import OpenAI
     except ImportError:
-        # If anthropic is not installed, fall back to rule-based
         return _rule_based_coaching(analysis)
 
     try:
-        client = anthropic.Anthropic(api_key=CLAUDE_API_KEY)
+        client = OpenAI(api_key=OPENAI_API_KEY)
 
         filler_counts = analysis.get("filler_counts", {})
         filler_detail = ", ".join(
@@ -237,16 +236,16 @@ Respond with a JSON object (no markdown, no code fences) in this exact format:
 
 Provide exactly 5 specific, actionable tips. Be encouraging but honest. Reference the speaker's actual data in your tips."""
 
-        message = client.messages.create(
-            model="claude-sonnet-4-20250514",
-            max_tokens=1024,
+        response = client.chat.completions.create(
+            model="gpt-4o-mini",
             messages=[{"role": "user", "content": prompt}],
+            max_tokens=1024,
+            temperature=0.7,
         )
 
-        response_text = message.content[0].text.strip()
+        response_text = response.choices[0].message.content.strip()
 
-        # Try to parse JSON from the response
-        # Handle cases where Claude wraps in ```json blocks
+        # Handle cases where GPT wraps in ```json blocks
         if response_text.startswith("```"):
             response_text = response_text.split("```")[1]
             if response_text.startswith("json"):
@@ -260,13 +259,12 @@ Provide exactly 5 specific, actionable tips. Be encouraging but honest. Referenc
             "overall_score": analysis.get("overall_score", 0),
             "focus_areas": parsed.get("focus_areas", ["General Improvement"]),
             "tips": parsed.get("tips", []),
-            "method": "claude-ai",
+            "method": "openai-gpt4o-mini",
         }
 
     except Exception as e:
-        # On any error (API, parsing, etc.), fall back to rule-based
-        print(f"Claude API error, falling back to rule-based: {e}")
+        print(f"OpenAI API error, falling back to rule-based: {e}")
         result = _rule_based_coaching(analysis)
-        result["method"] = "rule-based (claude-fallback)"
+        result["method"] = "rule-based (openai-fallback)"
         return result
 
