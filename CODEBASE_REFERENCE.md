@@ -12,7 +12,7 @@
 3. [Directory Structure](#3-directory-structure)
 4. [Streamlit Prototype (Root)](#4-streamlit-prototype-root)
 5. [FastAPI Backend (`backend/`)](#5-fastapi-backend)
-6. [iOS App (`ios/`)](#6-ios-app)
+6. [React Native Frontend (`frontend/`)](#6-react-native-frontend)
 7. [Shared Services Layer](#7-shared-services-layer)
 8. [Database Schema](#8-database-schema)
 9. [API Endpoints](#9-api-endpoints)
@@ -45,8 +45,8 @@
 
 ```
 ┌─────────────────────┐     ┌──────────────────────┐
-│   iOS SwiftUI App   │────▶│  FastAPI REST Backend │
-│  (speachimprovement) │     │   (backend/main.py)   │
+│  React Native App   │────▶│  FastAPI REST Backend │
+│ (frontend/ - Expo)  │     │   (backend/main.py)   │
 └─────────────────────┘     └──────────┬───────────┘
                                        │
 ┌─────────────────────┐                │
@@ -70,8 +70,8 @@
 
 **Three execution modes:**
 1. **Streamlit** — `streamlit run app.py` (standalone prototype, imports services directly)
-2. **FastAPI** — `uvicorn backend.main:app --reload` (REST API for iOS)
-3. **iOS** — Xcode project at `ios/speachimprovement/` (calls FastAPI endpoints)
+2. **FastAPI** — `uvicorn backend.main:app --reload` (REST API for React Native)
+3. **React Native** — Expo project at `frontend/` (targets Web & iOS, calls FastAPI endpoints)
 
 ---
 
@@ -117,31 +117,15 @@ ios-speaking-improvement-toastmaster/
 │   ├── services/                   # Duplicated from root services/
 │   └── utils/                      # Duplicated from root utils/
 │
-└── ios/speachimprovement/          # iOS SwiftUI project
-    ├── speachimprovement.xcodeproj
-    ├── speachimprovement/
-    │   ├── speachimprovementApp.swift   # @main App entry
-    │   ├── ContentView.swift           # TabView root (6 tabs)
-    │   ├── Info.plist
-    │   ├── Assets.xcassets
-    │   ├── Components/                 # (nested copy)
-    │   ├── Models/                     # (nested copy)
-    │   ├── Services/                   # (nested copy)
-    │   └── Views/                      # (nested copy)
-    ├── Models/
-    │   └── Models.swift                # All Codable structs (Session, AnalysisResult, etc.)
-    ├── Services/
-    │   ├── APIService.swift            # HTTP client (@Observable, singleton)
-    │   └── AudioRecorder.swift         # AVFoundation audio recording
-    ├── Components/
-    │   └── Components.swift            # ScoreGauge, FillerChartView, TrendChartView, TimerDisplayView
-    └── Views/
-        ├── RecordTab/
-        ├── DashboardTab/
-        ├── CoachingTab/
-        ├── PathwaysTab/
-        ├── MeetingTab/
-        └── PrepTab/
+├── frontend/                       # React Native (Expo) App
+│   ├── App.tsx                     # Entry point
+│   ├── package.json
+│   └── src/
+│       ├── navigation/             # AppNavigator (Bottom Tabs)
+│       ├── screens/                # RecordScreen, DashboardScreen, etc.
+│       └── services/               # api.ts (Axios client)
+│
+└── ios_deprecated/                 # Deprecated SwiftUI codebase
 ```
 
 > **Note:** `backend/services/`, `backend/utils/`, and `backend/database.py` are **duplicates** of the root-level files. They share identical code.
@@ -213,53 +197,26 @@ ios-speaking-improvement-toastmaster/
 
 ---
 
-## 6. iOS App
+## 6. React Native Frontend (`frontend/`)
 
-**Project:** `ios/speachimprovement/` — SwiftUI with `@Observable` pattern (iOS 17+).
+**Project:** `frontend/` — Cross-platform app using React Native and Expo targeting iOS and Web.
 
 ### Entry & Navigation
-- `speachimprovementApp.swift` → `ContentView.swift`
-- **ContentView** = `TabView` with 6 tabs: Record, Dashboard, Coach, Pathways, Meeting, Prep
-- Uses `.tint(.indigo)` accent color
+- `App.tsx` → `src/navigation/AppNavigator.tsx`
+- **AppNavigator** = Bottom Tab Navigator with 6 tabs: Record, Dashboard, Coach, Pathways, Meeting, Prep.
 
-### Models (`Models.swift` — 280 lines)
-All `Codable` + `Identifiable` structs with `CodingKeys` for snake_case ↔ camelCase mapping:
+### Services (`api.ts`)
+- Configures an Axios instance pointing to `localhost:8000` (development) or Render (production).
+- Implements endpoints for Speech Analysis (using `FormData` for audio), Sessions, Coaching, Pathways, and Outlines.
+- Includes TypeScript interfaces for `AnalysisResult`, `HighlightedSegment`, etc.
 
-| Model | Purpose |
-|-------|---------|
-| `Session` | Speech session with computed `formattedDate`, `durationFormatted` |
-| `SessionListResponse` | Paginated session list wrapper |
-| `AnalysisResult` | Full analysis response (fillers, WPM, pauses, highlighted segments) |
-| `PauseAnalysis` | Estimated pause metrics |
-| `HighlightedSegment` | Text segment with `isFiller` flag |
-| `DashboardStats` | Aggregate stats with personal bests |
-| `PersonalBests` | Best WPM, fewest fillers, best vocab |
-| `AggregateFiller` | Filler word + total count |
-| `CoachingFeedback` | Summary, score, focus areas, tips, method |
-| `PathwaySummary` / `PathwayDetail` / `PathwayProject` | Pathways hierarchy |
-| `SpeechOutline` | Outline with word count + estimated time |
-| `MeetingRole` / `TopicResponse` / `TopicsListResponse` | Meeting data |
-
-### APIService (`APIService.swift` — 228 lines)
-- Singleton `@Observable` class
-- Base URL: `http://localhost:8000` (configurable per target environment)
-- Methods map 1:1 to backend endpoints
-- Multipart form upload for audio analysis
-- Custom `APIError` enum with `invalidResponse` and `serverError(statusCode:)`
-
-### AudioRecorder (`AudioRecorder.swift` — 83 lines)
-- `@Observable` class wrapping `AVAudioRecorder`
-- Records WAV at 44.1kHz, 16-bit, mono
-- Exposes `isRecording`, `recordingDuration`, `audioLevel`
-- Periodic timer updates (0.1s interval) for live metering
-
-### Reusable Components (`Components.swift` — 201 lines)
-| Component | Description |
-|-----------|-------------|
-| `ScoreGauge` | Circular progress gauge with animated fill + angular gradient |
-| `FillerChartView` | Horizontal bar chart using Swift Charts |
-| `TrendChartView` | Line chart for session metrics (filler rate / WPM / vocab) |
-| `TimerDisplayView` | Large timer with green/yellow/red background transitions |
+### Screens (`src/screens/`)
+- **RecordScreen**: Uses `expo-av` for cross-platform high-quality audio recording. Connects to backend and displays WPM, Vocab Score, Fillers, and transcriptions.
+- **DashboardScreen**: Fetches and displays total sessions, practice time, average scores, and recent history.
+- **CoachingScreen**: Fetches AI coaching feedback based on selected sessions.
+- **PathwaysScreen**: Displays Pathways and allows toggling project completion.
+- **MeetingScreen**: Table Topics Generator and Meeting Roles Guide.
+- **PrepScreen**: Outline builder and viewer.
 
 ---
 
@@ -520,10 +477,12 @@ uvicorn main:app --reload
 # API docs at http://localhost:8000/docs
 ```
 
-### iOS App
-1. Open `ios/speachimprovement/speachimprovement.xcodeproj` in Xcode
-2. Ensure FastAPI backend is running on `localhost:8000`
-3. Build and run on Simulator or device
+### React Native App (iOS & Web)
+1. Open a new terminal and navigate to the frontend: `cd frontend`
+2. Start the Expo server: `npm start`
+3. Press `w` to open the Web App in your browser.
+4. Press `i` to open the iOS Simulator (requires Xcode installed).
+5. Ensure FastAPI backend is running on `localhost:8000`.
 
 ---
 
@@ -577,12 +536,12 @@ Each path has ~11 projects across 5 levels. All paths share Level 1 projects: Ic
 |------|-------|
 | Streamlit entry point | `app.py` |
 | FastAPI entry point | `backend/main.py` |
-| iOS entry point | `ios/.../speachimprovementApp.swift` |
+| iOS entry point | Deprecated (see `ios_deprecated/`) |
+| React Native entry point | `frontend/App.tsx` |
 | Database schema | `database.py` (lines 24–67) |
 | Filler word list | `config.py` (line 22) |
 | Scoring formula | `services/speech_analyzer.py` → `compute_overall_score()` |
 | Coaching tips bank | `services/ai_coach.py` → `COACHING_TIPS` dict |
 | All 11 Pathways | `services/pathways_data.py` → `PATHWAYS` dict |
-| iOS API client | `ios/.../Services/APIService.swift` |
-| iOS data models | `ios/.../Models/Models.swift` |
+| React Native API client | `frontend/src/services/api.ts` |
 | API documentation | `http://localhost:8000/docs` (when backend running) |

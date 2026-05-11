@@ -35,31 +35,47 @@ def transcribe_audio(audio_file_bytes, filename="audio.wav"):
 
 
 def _transcribe_with_whisper(audio_file_bytes, filename):
-    """Placeholder for real Whisper API transcription.
+    """Real Whisper API transcription using OpenAI."""
+    import tempfile
+    import os
+    try:
+        from openai import OpenAI
+    except ImportError:
+        print("OpenAI library not found. Falling back to mock transcription.")
+        return _mock_transcription(filename)
 
-    To enable: pip install openai, set OPENAI_API_KEY in config or env.
-
-    Example implementation:
-        import openai
-        client = openai.OpenAI(api_key=OPENAI_API_KEY)
+    try:
+        client = OpenAI(api_key=OPENAI_API_KEY)
         with tempfile.NamedTemporaryFile(suffix='.wav', delete=False) as f:
             f.write(audio_file_bytes)
             f.flush()
-            with open(f.name, 'rb') as audio_file:
-                transcript = client.audio.transcriptions.create(
-                    model="whisper-1",
-                    file=audio_file,
-                    response_format="verbose_json"
-                )
+            temp_name = f.name
+
+        with open(temp_name, 'rb') as audio_file:
+            transcript = client.audio.transcriptions.create(
+                model="whisper-1",
+                file=audio_file,
+                response_format="verbose_json"
+            )
+
+        # Clean up temp file
+        os.remove(temp_name)
+
+        # duration may be missing in some response formats, handle gracefully
+        duration = getattr(transcript, 'duration', None)
+        if not duration:
+            word_count = len(transcript.text.split())
+            duration = (word_count / 140.0) * 60
+
         return {
             'text': transcript.text,
-            'duration_seconds': transcript.duration,
+            'duration_seconds': duration,
             'success': True,
             'method': 'whisper'
         }
-    """
-    # For now, fall back to mock
-    return _mock_transcription(filename)
+    except Exception as e:
+        print(f"Whisper API error: {e}")
+        return _mock_transcription(filename)
 
 
 def _mock_transcription(filename):
