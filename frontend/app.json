@@ -16,7 +16,8 @@
       "supportsTablet": true,
       "bundleIdentifier": "com.speakbetter.app",
       "infoPlist": {
-        "NSMicrophoneUsageDescription": "This app uses the microphone to record your speech for AI analysis and feedback."
+        "NSMicrophoneUsageDescription": "This app uses the microphone to record your speech for AI analysis and feedback.",
+        "ITSAppUsesNonExemptEncryption": false
       }
     },
     "android": {
@@ -29,6 +30,11 @@
     },
     "web": {
       "favicon": "./assets/favicon.png"
+    },
+    "extra": {
+      "eas": {
+        "projectId": "2c1d9ee7-4788-48e6-96cd-96c5cb2acc71"
+      }
     }
   }
 }
