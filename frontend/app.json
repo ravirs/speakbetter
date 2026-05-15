@@ -1,7 +1,7 @@
 {
   "expo": {
-    "name": "frontend",
-    "slug": "frontend",
+    "name": "SpeakBetter",
+    "slug": "speakbetter",
     "version": "1.0.0",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
@@ -13,7 +13,11 @@
       "backgroundColor": "#ffffff"
     },
     "ios": {
-      "supportsTablet": true
+      "supportsTablet": true,
+      "bundleIdentifier": "com.speakbetter.app",
+      "infoPlist": {
+        "NSMicrophoneUsageDescription": "This app uses the microphone to record your speech for AI analysis and feedback."
+      }
     },
     "android": {
       "adaptiveIcon": {

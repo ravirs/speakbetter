@@ -1,242 +1,212 @@
-"""SQLite database models and operations for the Speaking Improvement App."""
+"""SQLAlchemy database models and operations for the Speaking Improvement App."""
 
-import sqlite3
 import os
 from datetime import datetime, timedelta
 import random
 
+from sqlalchemy import create_engine, Column, Integer, String, Float, ForeignKey
+from sqlalchemy.orm import declarative_base, sessionmaker
+from sqlalchemy.sql import func
+
 from config import DATABASE_PATH
 
+# For production, we can use an environment variable DATABASE_URL
+# e.g., postgresql://user:password@host/dbname
+DATABASE_URL = os.environ.get("DATABASE_URL", f"sqlite:///{DATABASE_PATH}")
 
-def get_connection():
-    """Get a database connection with row factory."""
-    conn = sqlite3.connect(DATABASE_PATH)
-    conn.row_factory = sqlite3.Row
-    conn.execute("PRAGMA foreign_keys = ON")
-    return conn
+engine = create_engine(DATABASE_URL, connect_args={"check_same_thread": False} if "sqlite" in DATABASE_URL else {})
+SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
+Base = declarative_base()
 
+class SessionModel(Base):
+    __tablename__ = "sessions"
+    id = Column(Integer, primary_key=True, index=True)
+    date = Column(String, nullable=False)
+    duration_seconds = Column(Float)
+    audio_filename = Column(String)
+    transcription = Column(String)
+    filler_count = Column(Integer, default=0)
+    wpm = Column(Float, default=0)
+    vocabulary_score = Column(Float, default=0)
+    notes = Column(String)
+    created_at = Column(String, default=lambda: datetime.now().strftime("%Y-%m-%d %H:%M:%S"))
+
+class FillerDetailModel(Base):
+    __tablename__ = "filler_details"
+    id = Column(Integer, primary_key=True, index=True)
+    session_id = Column(Integer, ForeignKey("sessions.id", ondelete="CASCADE"), nullable=False)
+    filler_word = Column(String, nullable=False)
+    count = Column(Integer, default=0)
+
+class PathwaysProgressModel(Base):
+    __tablename__ = "pathways_progress"
+    id = Column(Integer, primary_key=True, index=True)
+    path_name = Column(String, nullable=False)
+    project_number = Column(Integer, nullable=False)
+    project_name = Column(String, nullable=False)
+    completed = Column(Integer, default=0)
+    completed_date = Column(String)
+
+class SpeechOutlineModel(Base):
+    __tablename__ = "speech_outlines"
+    id = Column(Integer, primary_key=True, index=True)
+    title = Column(String, nullable=False)
+    opening = Column(String, default="")
+    point1 = Column(String, default="")
+    point2 = Column(String, default="")
+    point3 = Column(String, default="")
+    conclusion = Column(String, default="")
+    cta = Column(String, default="")
+    created_at = Column(String, default=lambda: datetime.now().strftime("%Y-%m-%d %H:%M:%S"))
 
 def init_db():
     """Initialize the database schema."""
-    conn = get_connection()
-    cursor = conn.cursor()
+    Base.metadata.create_all(bind=engine)
 
-    cursor.executescript("""
-        CREATE TABLE IF NOT EXISTS sessions (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            date TEXT NOT NULL,
-            duration_seconds REAL,
-            audio_filename TEXT,
-            transcription TEXT,
-            filler_count INTEGER DEFAULT 0,
-            wpm REAL DEFAULT 0,
-            vocabulary_score REAL DEFAULT 0,
-            notes TEXT,
-            created_at TEXT DEFAULT (datetime('now'))
-        );
-
-        CREATE TABLE IF NOT EXISTS filler_details (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            session_id INTEGER NOT NULL,
-            filler_word TEXT NOT NULL,
-            count INTEGER DEFAULT 0,
-            FOREIGN KEY (session_id) REFERENCES sessions(id) ON DELETE CASCADE
-        );
-
-        CREATE TABLE IF NOT EXISTS pathways_progress (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            path_name TEXT NOT NULL,
-            project_number INTEGER NOT NULL,
-            project_name TEXT NOT NULL,
-            completed INTEGER DEFAULT 0,
-            completed_date TEXT,
-            UNIQUE(path_name, project_number)
-        );
-
-        CREATE TABLE IF NOT EXISTS speech_outlines (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            title TEXT NOT NULL,
-            opening TEXT DEFAULT '',
-            point1 TEXT DEFAULT '',
-            point2 TEXT DEFAULT '',
-            point3 TEXT DEFAULT '',
-            conclusion TEXT DEFAULT '',
-            cta TEXT DEFAULT '',
-            created_at TEXT DEFAULT (datetime('now'))
-        );
-    """)
-
-    conn.commit()
-    conn.close()
-
+def to_dict(obj):
+    if not obj:
+        return None
+    return {c.name: getattr(obj, c.name) for c in obj.__table__.columns}
 
 # --- Session CRUD ---
 
 def create_session(date, duration_seconds, audio_filename, transcription,
                    filler_count, wpm, vocabulary_score, notes=""):
     """Insert a new speech session and return its id."""
-    conn = get_connection()
-    cursor = conn.cursor()
-    cursor.execute("""
-        INSERT INTO sessions (date, duration_seconds, audio_filename, transcription,
-                              filler_count, wpm, vocabulary_score, notes)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-    """, (date, duration_seconds, audio_filename, transcription,
-          filler_count, wpm, vocabulary_score, notes))
-    session_id = cursor.lastrowid
-    conn.commit()
-    conn.close()
-    return session_id
-
+    db = SessionLocal()
+    new_session = SessionModel(
+        date=date, duration_seconds=duration_seconds, audio_filename=audio_filename,
+        transcription=transcription, filler_count=filler_count, wpm=wpm,
+        vocabulary_score=vocabulary_score, notes=notes
+    )
+    db.add(new_session)
+    db.commit()
+    db.refresh(new_session)
+    sid = new_session.id
+    db.close()
+    return sid
 
 def insert_filler_details(session_id, filler_dict):
-    """Insert filler word breakdown for a session.
-
-    filler_dict: {'um': 5, 'uh': 3, ...}
-    """
-    conn = get_connection()
-    cursor = conn.cursor()
+    """Insert filler word breakdown for a session."""
+    db = SessionLocal()
     for word, count in filler_dict.items():
         if count > 0:
-            cursor.execute("""
-                INSERT INTO filler_details (session_id, filler_word, count)
-                VALUES (?, ?, ?)
-            """, (session_id, word, count))
-    conn.commit()
-    conn.close()
-
+            fd = FillerDetailModel(session_id=session_id, filler_word=word, count=count)
+            db.add(fd)
+    db.commit()
+    db.close()
 
 def get_all_sessions():
     """Return all sessions ordered by date descending."""
-    conn = get_connection()
-    rows = conn.execute(
-        "SELECT * FROM sessions ORDER BY date DESC"
-    ).fetchall()
-    conn.close()
-    return [dict(r) for r in rows]
-
+    db = SessionLocal()
+    rows = db.query(SessionModel).order_by(SessionModel.date.desc()).all()
+    db.close()
+    return [to_dict(r) for r in rows]
 
 def get_session(session_id):
     """Return a single session by id."""
-    conn = get_connection()
-    row = conn.execute(
-        "SELECT * FROM sessions WHERE id = ?", (session_id,)
-    ).fetchone()
-    conn.close()
-    return dict(row) if row else None
-
+    db = SessionLocal()
+    row = db.query(SessionModel).filter(SessionModel.id == session_id).first()
+    db.close()
+    return to_dict(row)
 
 def get_filler_details(session_id):
     """Return filler details for a session."""
-    conn = get_connection()
-    rows = conn.execute(
-        "SELECT * FROM filler_details WHERE session_id = ?", (session_id,)
-    ).fetchall()
-    conn.close()
-    return [dict(r) for r in rows]
-
+    db = SessionLocal()
+    rows = db.query(FillerDetailModel).filter(FillerDetailModel.session_id == session_id).all()
+    db.close()
+    return [to_dict(r) for r in rows]
 
 def get_aggregate_filler_details():
     """Return total filler counts across all sessions."""
-    conn = get_connection()
-    rows = conn.execute("""
-        SELECT filler_word, SUM(count) as total
-        FROM filler_details
-        GROUP BY filler_word
-        ORDER BY total DESC
-    """).fetchall()
-    conn.close()
-    return [dict(r) for r in rows]
-
+    db = SessionLocal()
+    rows = db.query(
+        FillerDetailModel.filler_word, 
+        func.sum(FillerDetailModel.count).label('total')
+    ).group_by(FillerDetailModel.filler_word).order_by(func.sum(FillerDetailModel.count).desc()).all()
+    db.close()
+    return [{"filler_word": r.filler_word, "total": r.total} for r in rows]
 
 # --- Pathways CRUD ---
 
 def upsert_pathways_project(path_name, project_number, project_name,
                             completed=False, completed_date=None):
     """Insert or update a pathways project."""
-    conn = get_connection()
-    conn.execute("""
-        INSERT INTO pathways_progress (path_name, project_number, project_name,
-                                       completed, completed_date)
-        VALUES (?, ?, ?, ?, ?)
-        ON CONFLICT(path_name, project_number)
-        DO UPDATE SET completed = excluded.completed,
-                      completed_date = excluded.completed_date
-    """, (path_name, project_number, project_name,
-          int(completed), completed_date))
-    conn.commit()
-    conn.close()
-
+    db = SessionLocal()
+    existing = db.query(PathwaysProgressModel).filter(
+        PathwaysProgressModel.path_name == path_name,
+        PathwaysProgressModel.project_number == project_number
+    ).first()
+    
+    if existing:
+        existing.project_name = project_name
+        existing.completed = int(completed)
+        existing.completed_date = completed_date
+    else:
+        new_proj = PathwaysProgressModel(
+            path_name=path_name, project_number=project_number, project_name=project_name,
+            completed=int(completed), completed_date=completed_date
+        )
+        db.add(new_proj)
+    db.commit()
+    db.close()
 
 def get_pathways_progress(path_name):
     """Return all projects for a given path."""
-    conn = get_connection()
-    rows = conn.execute("""
-        SELECT * FROM pathways_progress
-        WHERE path_name = ?
-        ORDER BY project_number
-    """, (path_name,)).fetchall()
-    conn.close()
-    return [dict(r) for r in rows]
-
+    db = SessionLocal()
+    rows = db.query(PathwaysProgressModel).filter(PathwaysProgressModel.path_name == path_name).order_by(PathwaysProgressModel.project_number).all()
+    db.close()
+    return [to_dict(r) for r in rows]
 
 def toggle_project_complete(path_name, project_number, completed):
     """Mark a project as complete or incomplete."""
-    conn = get_connection()
-    date_val = datetime.now().strftime("%Y-%m-%d") if completed else None
-    conn.execute("""
-        UPDATE pathways_progress
-        SET completed = ?, completed_date = ?
-        WHERE path_name = ? AND project_number = ?
-    """, (int(completed), date_val, path_name, project_number))
-    conn.commit()
-    conn.close()
-
+    db = SessionLocal()
+    existing = db.query(PathwaysProgressModel).filter(
+        PathwaysProgressModel.path_name == path_name,
+        PathwaysProgressModel.project_number == project_number
+    ).first()
+    if existing:
+        existing.completed = int(completed)
+        existing.completed_date = datetime.now().strftime("%Y-%m-%d") if completed else None
+        db.commit()
+    db.close()
 
 # --- Speech Outlines CRUD ---
 
 def save_outline(title, opening, point1, point2, point3, conclusion, cta):
     """Save a speech outline."""
-    conn = get_connection()
-    cursor = conn.cursor()
-    cursor.execute("""
-        INSERT INTO speech_outlines (title, opening, point1, point2, point3,
-                                     conclusion, cta)
-        VALUES (?, ?, ?, ?, ?, ?, ?)
-    """, (title, opening, point1, point2, point3, conclusion, cta))
-    outline_id = cursor.lastrowid
-    conn.commit()
-    conn.close()
-    return outline_id
-
+    db = SessionLocal()
+    new_outline = SpeechOutlineModel(
+        title=title, opening=opening, point1=point1, point2=point2, 
+        point3=point3, conclusion=conclusion, cta=cta
+    )
+    db.add(new_outline)
+    db.commit()
+    db.refresh(new_outline)
+    oid = new_outline.id
+    db.close()
+    return oid
 
 def get_all_outlines():
     """Return all outlines ordered by creation date descending."""
-    conn = get_connection()
-    rows = conn.execute(
-        "SELECT * FROM speech_outlines ORDER BY created_at DESC"
-    ).fetchall()
-    conn.close()
-    return [dict(r) for r in rows]
-
+    db = SessionLocal()
+    rows = db.query(SpeechOutlineModel).order_by(SpeechOutlineModel.created_at.desc()).all()
+    db.close()
+    return [to_dict(r) for r in rows]
 
 def get_outline(outline_id):
     """Return a single outline."""
-    conn = get_connection()
-    row = conn.execute(
-        "SELECT * FROM speech_outlines WHERE id = ?", (outline_id,)
-    ).fetchone()
-    conn.close()
-    return dict(row) if row else None
-
+    db = SessionLocal()
+    row = db.query(SpeechOutlineModel).filter(SpeechOutlineModel.id == outline_id).first()
+    db.close()
+    return to_dict(row)
 
 def delete_outline(outline_id):
     """Delete an outline by id."""
-    conn = get_connection()
-    conn.execute("DELETE FROM speech_outlines WHERE id = ?", (outline_id,))
-    conn.commit()
-    conn.close()
-
+    db = SessionLocal()
+    db.query(SpeechOutlineModel).filter(SpeechOutlineModel.id == outline_id).delete()
+    db.commit()
+    db.close()
 
 # --- Demo Data Seeding ---
 
@@ -253,16 +223,14 @@ SAMPLE_TRANSCRIPTIONS = [
     "Good afternoon everyone. I want to discuss the future of remote work and how it changes communication. We've all adapted to video calls and virtual meetings. But have we adapted our communication skills? Speaking through a screen requires different techniques. You need to be more expressive, more concise, and more intentional about engagement. Make eye contact with the camera. Use gestures. Pause for questions. These small adjustments make a big impact on virtual presence. Thank you.",
 ]
 
-
 def seed_demo_data():
     """Seed the database with 10 sample sessions showing improvement over time."""
-    conn = get_connection()
-    existing = conn.execute("SELECT COUNT(*) as cnt FROM sessions").fetchone()
-    if existing["cnt"] > 0:
-        conn.close()
+    db = SessionLocal()
+    existing = db.query(SessionModel).count()
+    db.close()
+    
+    if existing > 0:
         return  # Already seeded
-
-    conn.close()
 
     base_date = datetime.now() - timedelta(days=90)
 

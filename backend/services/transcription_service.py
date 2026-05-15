@@ -46,7 +46,11 @@ def _transcribe_with_whisper(audio_file_bytes, filename):
 
     try:
         client = OpenAI(api_key=OPENAI_API_KEY)
-        with tempfile.NamedTemporaryFile(suffix='.wav', delete=False) as f:
+        
+        # Get correct extension for Whisper decoding (e.g. .m4a, .wav)
+        ext = os.path.splitext(filename)[1] or '.wav'
+        
+        with tempfile.NamedTemporaryFile(suffix=ext, delete=False) as f:
             f.write(audio_file_bytes)
             f.flush()
             temp_name = f.name

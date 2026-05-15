@@ -38,14 +38,16 @@ export const APIService = {
 
   analyzeAudio: async (audioUri: string, notes: string = ''): Promise<AnalysisResult> => {
     const formData = new FormData();
-    const filename = audioUri.split('/').pop() || 'recording.wav';
+    const ext = audioUri.split('.').pop() || 'wav';
+    const filename = audioUri.split('/').pop() || `recording.${ext}`;
+    const mimeType = ext === 'm4a' ? 'audio/m4a' : (ext === 'caf' ? 'audio/x-caf' : 'audio/wav');
     
     if (Platform.OS === 'web') {
       const response = await fetch(audioUri);
       const blob = await response.blob();
       formData.append('audio', blob, filename);
     } else {
-      formData.append('audio', { uri: audioUri, name: filename, type: 'audio/wav' } as any);
+      formData.append('audio', { uri: audioUri, name: filename, type: mimeType } as any);
     }
     
     formData.append('notes', notes);

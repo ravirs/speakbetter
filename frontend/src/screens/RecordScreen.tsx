@@ -38,9 +38,16 @@ export default function RecordScreen() {
           playsInSilentModeIOS: true,
         });
 
-        const { recording } = await Audio.Recording.createAsync(
-          Audio.RecordingOptionsPresets.HIGH_QUALITY
-        );
+        const customOptions = {
+          ...Audio.RecordingOptionsPresets.HIGH_QUALITY,
+          ios: {
+            ...Audio.RecordingOptionsPresets.HIGH_QUALITY.ios,
+            extension: '.m4a',
+            outputFormat: Audio.IOSOutputFormat.MPEG4AAC,
+          }
+        };
+
+        const { recording } = await Audio.Recording.createAsync(customOptions);
         setRecording(recording);
         setIsRecording(true);
         setDuration(0);
